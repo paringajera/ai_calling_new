@@ -104,6 +104,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const sendHoldBtn = document.getElementById('sendHoldBtn');
     const sendBeepBtn = document.getElementById('sendBeepBtn');
 
+    // Prompt Editor Elements
+    const systemPromptArea = document.getElementById('systemPromptArea');
+    const savePromptBtn = document.getElementById('savePromptBtn');
+    const promptStatusBadge = document.getElementById('promptStatusBadge');
+    const promptSavingText = document.getElementById('promptSavingText');
+
     // Visualizer Canvas
     const canvas = document.getElementById('incomingVisualizer');
     const canvasCtx = canvas.getContext('2d');
@@ -509,6 +515,59 @@ document.addEventListener('DOMContentLoaded', () => {
         sendGeneratedAudioTone(1000, 200);
     });
 
+    // Fetch and load System Prompt
+    async function loadSystemPrompt() {
+        try {
+            const response = await fetch('/api/prompt');
+            const data = await response.json();
+            if (data.success) {
+                systemPromptArea.value = data.prompt;
+                promptStatusBadge.textContent = 'Loaded';
+                promptStatusBadge.className = 'badge badge-outline';
+                savePromptBtn.disabled = false;
+            } else {
+                promptStatusBadge.textContent = 'Error Loading';
+                promptStatusBadge.className = 'badge active';
+            }
+        } catch (err) {
+            console.error('Error loading system prompt:', err);
+            promptStatusBadge.textContent = 'Load Failed';
+        }
+    }
+
+    savePromptBtn.addEventListener('click', async () => {
+        const updatedPrompt = systemPromptArea.value;
+        savePromptBtn.disabled = true;
+        promptSavingText.style.display = 'inline';
+        promptStatusBadge.textContent = 'Saving...';
+        
+        try {
+            const response = await fetch('/api/prompt', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ prompt: updatedPrompt })
+            });
+            const data = await response.json();
+            if (data.success) {
+                promptStatusBadge.textContent = 'Saved';
+                promptStatusBadge.className = 'badge badge-outline';
+            } else {
+                promptStatusBadge.textContent = 'Save Error';
+                alert('Failed to save prompt: ' + data.error);
+            }
+        } catch (err) {
+            console.error('Error saving prompt:', err);
+            promptStatusBadge.textContent = 'Save Failed';
+            alert('Failed to save prompt due to a network error.');
+        } finally {
+            savePromptBtn.disabled = false;
+            promptSavingText.style.display = 'none';
+        }
+    });
+
     // Start WebSocket connection
     connectWebSocket();
+    loadSystemPrompt();
 });

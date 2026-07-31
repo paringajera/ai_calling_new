@@ -36,12 +36,69 @@ async function handleLiveKitConnect(req, res, parsedUrl) {
     }
 }
 
+async function handleGetPrompt(req, res) {
+    try {
+        const promptPath = path.join(__dirname, 'prompt', 'system_prompt.txt');
+        let promptContent = '';
+        if (fs.existsSync(promptPath)) {
+            promptContent = fs.readFileSync(promptPath, 'utf8');
+        } else {
+            const { SYSTEM_PROMPT } = require('./ai/agent');
+            promptContent = SYSTEM_PROMPT;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, prompt: promptContent }));
+    } catch (err) {
+        console.error('[PROMPT] Failed to get prompt:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+async function handleUpdatePrompt(req, res) {
+    let body = '';
+    req.on('data', chunk => {
+        body += chunk.toString();
+    });
+    req.on('end', () => {
+        try {
+            const data = JSON.parse(body);
+            if (data.prompt === undefined) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, error: 'prompt is required' }));
+            }
+            
+            const promptDir = path.join(__dirname, 'prompt');
+            if (!fs.existsSync(promptDir)) {
+                fs.mkdirSync(promptDir, { recursive: true });
+            }
+            const promptPath = path.join(promptDir, 'system_prompt.txt');
+            fs.writeFileSync(promptPath, data.prompt, 'utf8');
+            
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true }));
+        } catch (err) {
+            console.error('[PROMPT] Failed to update prompt:', err.message);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
 // Create an HTTP server to serve static files for the Web Dashboard & API status
 const server = http.createServer((req, res) => {
     const parsedUrl = url.parse(req.url, true);
 
     if (parsedUrl.pathname === '/api/livekit/connect') {
         return handleLiveKitConnect(req, res, parsedUrl);
+    }
+
+    if (parsedUrl.pathname === '/api/prompt') {
+        if (req.method === 'GET') {
+            return handleGetPrompt(req, res);
+        } else if (req.method === 'POST') {
+            return handleUpdatePrompt(req, res);
+        }
     }
 
     let filePath = path.join(__dirname, 'public', parsedUrl.pathname === '/' ? 'index.html' : parsedUrl.pathname);

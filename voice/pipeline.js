@@ -1,0 +1,443 @@
+/**
+ * voice/pipeline.js
+ * End-to-end Voice Pipeline for an active telephony call
+ * Reference: Lyra App.jsx - handleAudioBlob() + handleUserText()
+ *
+ * Connects VAD → STT (Whisper) → LLM (LLaMA) → TTS (Google) → μ-law output
+ * One VoicePipeline instance per active call.
+ */
+
+const { VoiceActivityDetector, calculateRms } = require('./vad');
+const { base64MulawToPcm16 } = require('./mulaw');
+const { transcribeAudio } = require('../ai/groq');
+const { synthesizeSpeech } = require('../ai/tts');
+const { CallSession } = require('../ai/agent');
+
+// Barge-in requires a stronger, sustained signal than normal turn-taking VAD
+// so brief line noise/echo can't false-trigger an interruption of the bot's
+// own speech. The floor rides above the VAD's live noise-floor estimate
+// (same adaptive tracking used for normal turn-taking) rather than a single
+// flat number, so a noisier line needs a louder signal to count.
+const BARGE_IN_RMS_THRESHOLD = 500;
+const BARGE_IN_NOISE_MARGIN = 3.0;
+const BARGE_IN_CONFIRM_CHUNKS = 3; // consecutive above-threshold chunks (~60ms) required
+
+// If the caller says nothing for this long after the bot finishes speaking,
+// nudge them — this is a live call, not a chat window, so dead air needs to
+// be broken proactively rather than waiting indefinitely for input.
+const SILENCE_WATCHDOG_MS = 5000;
+const MAX_SILENCE_RETRIES = 2; // give up after this many consecutive nudges with no response
+
+const FRAME_BYTES = 160; // 20ms @ 8kHz mulaw — standard G.711 telephony frame size
+const FRAME_MS = 20;
+
+/**
+ * Split text into sentence-sized chunks for streaming TTS — synthesizing and
+ * playing sentence-by-sentence means playback can start after the first
+ * sentence (~1-1.5s) instead of waiting for the model's entire multi-sentence
+ * reply to finish synthesizing (measured 5.3s for a ~400-character greeting,
+ * vs 1.15s for just its first sentence — that gap was the whole "voice takes
+ * 7-8s to start" complaint). Splits only on Devanagari danda (।), "?", "!" —
+ * deliberately NOT on "." since Hindi replies mix in English abbreviations
+ * ("Mr. Jatin Doshi") that would get wrongly cut mid-title otherwise.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function splitIntoSentences(text) {
+    const parts = text.match(/[^।?!]+[।?!]*/g) || [text];
+    return parts.map(s => s.trim()).filter(Boolean);
+}
+
+class VoicePipeline {
+    /**
+     * @param {Object} callInfo           - { callSid, from, to, streamSid }
+     * @param {Function} sendAudioToCall  - Callback to send base64 μ-law back into the call
+     * @param {Function} [onTranscript]   - Optional: called with (role, text) for logging
+     */
+    constructor(callInfo, sendAudioToCall, onTranscript = null) {
+        this.callInfo = callInfo;
+        this.sendAudioToCall = sendAudioToCall;
+        this.onTranscript = onTranscript;
+
+        this.isBotSpeaking = false;
+        this._playbackTimer = null;
+        this._playbackQueue = [];
+        this._streamFinished = true; // true = no more sentences pending synthesis for the current turn
+        this._bargeInStreak = 0;
+        this._turnId = 0; // monotonic turn counter — lets a stale, overlapping turn detect it's been superseded
+        this._silenceWatchdogTimer = null;
+        this._silenceRetryCount = 0;
+        this.session = new CallSession(callInfo.callSid, callInfo.from, callInfo.to);
+
+        // Initialize VAD with speech-end callback
+        this.vad = new VoiceActivityDetector(
+            {
+                silenceThreshold: 200,
+                silenceDurationMs: 400,
+                maxRecordingMs: 30000
+            },
+            (pcm16Buffer) => this._onSpeechDetected(pcm16Buffer),
+            () => {
+                console.log(`[PIPELINE:${callInfo.callSid}] Caller speech started`);
+                this._clearSilenceWatchdog();
+                this._silenceRetryCount = 0;
+            }
+        );
+
+        console.log(`[PIPELINE] Created for call ${callInfo.callSid} (${callInfo.from} → ${callInfo.to})`);
+    }
+
+    /**
+     * Speak the opening line immediately when the call connects, instead of
+     * waiting for the caller to talk first (that round trip was the source
+     * of the multi-second dead air after connect).
+     */
+    async start() {
+        console.log(`[PIPELINE:${this.callInfo.callSid}] Call connected — opening greeting...`);
+        const myTurn = this._beginTurn();
+        await this._respondAndSpeak('(Call just connected. Greet the customer now and state the purpose of the call, per your instructions.)', myTurn);
+    }
+
+    /**
+     * Feed an incoming μ-law audio base64 chunk from the telephony media stream.
+     * While the bot is speaking, chunks are gated through a stricter barge-in
+     * check instead of being dropped outright — that drop was why interrupting
+     * the bot never worked.
+     * @param {string} base64Payload
+     */
+    processAudioChunk(base64Payload) {
+        if (this.isBotSpeaking) {
+            this._checkBargeIn(base64Payload);
+            return;
+        }
+        this.vad.processChunk(base64Payload);
+    }
+
+    /**
+     * Requires a few consecutive strong-energy chunks (~60ms) before treating
+     * incoming audio as a genuine interruption, so brief noise/echo while the
+     * bot is talking doesn't cut it off. Once confirmed, stop the bot and
+     * start capturing the caller's speech immediately via the normal VAD.
+     * @param {string} base64Payload
+     */
+    _checkBargeIn(base64Payload) {
+        const pcm16 = base64MulawToPcm16(base64Payload);
+        const rms = calculateRms(pcm16);
+        const effectiveThreshold = Math.max(BARGE_IN_RMS_THRESHOLD, this.vad.noiseFloor * BARGE_IN_NOISE_MARGIN);
+
+        if (rms <= effectiveThreshold) {
+            this._bargeInStreak = 0;
+            return;
+        }
+
+        this._bargeInStreak++;
+        if (this._bargeInStreak < BARGE_IN_CONFIRM_CHUNKS) return;
+
+        console.log(`[PIPELINE:${this.callInfo.callSid}] Barge-in confirmed — stopping to listen`);
+        this._bargeInStreak = 0;
+        this._turnId++; // invalidate whatever turn is currently in flight (thinking or speaking)
+        this._stopPlayback();
+        this.vad.processChunk(base64Payload);
+    }
+
+    /**
+     * Clean up when call ends — flush any remaining audio.
+     */
+    destroy() {
+        this._turnId++; // discard any in-flight turn so late STT/LLM/TTS results are ignored
+        this._clearSilenceWatchdog();
+        this._stopPlayback();
+        this.vad.flush();
+        console.log(`[PIPELINE] Destroyed for call ${this.callInfo.callSid}`);
+    }
+
+    // ── Private ──────────────────────────────────────────────────────────────
+
+    /**
+     * Claim a new turn: bump the turn counter and mark the pipeline busy
+     * immediately (not just once audio starts playing). This closes the gap
+     * where STT/LLM/TTS was "thinking" with isBotSpeaking still false — during
+     * that gap, any caller audio went through the raw VAD path instead of the
+     * barge-in gate, letting a second _onSpeechDetected() fire concurrently
+     * and race the first one (both mutating history, both eventually calling
+     * _playAudio(), with whichever finished TTS last cutting off the other
+     * mid-sentence — the bot audibly jumping to a different reply).
+     * @returns {number} this turn's id — pass it through to _respondAndSpeak
+     */
+    _beginTurn() {
+        this._clearSilenceWatchdog();
+        const myTurn = ++this._turnId;
+        this.isBotSpeaking = true;
+        return myTurn;
+    }
+
+    /** @param {number} myTurn @returns {boolean} true if a newer turn has since superseded this one */
+    _isStale(myTurn) {
+        return myTurn !== this._turnId;
+    }
+
+    /**
+     * Release the "busy" flag, but only if this turn is still the current one
+     * — a stale/superseded turn must not clobber a newer turn's state.
+     * @param {number} myTurn
+     */
+    _endTurnIfCurrent(myTurn) {
+        if (!this._isStale(myTurn)) this.isBotSpeaking = false;
+    }
+
+    /**
+     * Called by VAD when speech segment ends.
+     * Runs the full STT → LLM → TTS pipeline.
+     * @param {Int16Array} pcm16Buffer - Merged PCM16 speech audio at 8kHz
+     */
+    async _onSpeechDetected(pcm16Buffer) {
+        const myTurn = this._beginTurn();
+        try {
+            // 1. Convert PCM16 to WAV for Whisper
+            const wavBuffer = pcm16ToWav(pcm16Buffer);
+
+            console.log(`[PIPELINE:${this.callInfo.callSid}] STT → Transcribing ${pcm16Buffer.length} samples...`);
+
+            // 2. Transcribe with Whisper via Groq
+            let userText = '';
+            try {
+                userText = await transcribeAudio(wavBuffer, 'audio/wav', 'hi');
+            } catch (sttErr) {
+                console.error(`[PIPELINE:${this.callInfo.callSid}] STT error:`, sttErr.message);
+                this._endTurnIfCurrent(myTurn);
+                return;
+            }
+
+            // A barge-in (or another completed turn) may have superseded us
+            // while STT was in flight — drop this turn rather than act on it.
+            if (this._isStale(myTurn)) return;
+
+            if (!userText) {
+                console.log(`[PIPELINE:${this.callInfo.callSid}] STT: Empty/hallucination — skipping`);
+                this._endTurnIfCurrent(myTurn);
+                return;
+            }
+
+            console.log(`[PIPELINE:${this.callInfo.callSid}] STT → "${userText}"`);
+            if (this.onTranscript) this.onTranscript('user', userText);
+
+            // 3-5. LLM response → TTS → stream audio back
+            await this._respondAndSpeak(userText, myTurn);
+
+        } catch (err) {
+            console.error(`[PIPELINE:${this.callInfo.callSid}] Unexpected error:`, err);
+            this._endTurnIfCurrent(myTurn);
+        }
+    }
+
+    /**
+     * Run the LLM turn for the given input text and speak the reply.
+     * Shared by both the opening greeting (start()) and post-VAD turns.
+     * @param {string} userText
+     * @param {number} myTurn - turn id from _beginTurn(), used to detect staleness
+     */
+    async _respondAndSpeak(userText, myTurn) {
+        // Get LLM response (with tool calls if needed)
+        console.log(`[PIPELINE:${this.callInfo.callSid}] LLM → Processing...`);
+        let assistantText = '';
+        try {
+            assistantText = await this.session.respond(userText, (toolName, args, result) => {
+                console.log(`[PIPELINE:${this.callInfo.callSid}] TOOL CALL: ${toolName}(${JSON.stringify(args)}) → ${result}`);
+            });
+        } catch (llmErr) {
+            console.error(`[PIPELINE:${this.callInfo.callSid}] LLM error:`, llmErr.message);
+            this._endTurnIfCurrent(myTurn);
+            return;
+        }
+
+        // Superseded while the LLM call was in flight — a newer turn already
+        // owns isBotSpeaking, so don't touch it and don't speak this reply.
+        if (this._isStale(myTurn)) return;
+
+        if (!assistantText) {
+            this._endTurnIfCurrent(myTurn);
+            return;
+        }
+
+        console.log(`[PIPELINE:${this.callInfo.callSid}] LLM → "${assistantText}"`);
+        if (this.onTranscript) this.onTranscript('assistant', assistantText);
+
+        // TTS → synthesize and play sentence-by-sentence. Playback starts as
+        // soon as the FIRST sentence is ready instead of waiting for the
+        // entire (often multi-sentence) reply to finish synthesizing — see
+        // splitIntoSentences() for why this matters.
+        const sentences = splitIntoSentences(assistantText);
+        console.log(`[PIPELINE:${this.callInfo.callSid}] TTS → Synthesizing ${sentences.length} sentence(s)...`);
+
+        let started = false;
+        for (const sentence of sentences) {
+            // Superseded (barge-in, or a newer turn) — stop synthesizing further
+            // sentences rather than continuing to burn API calls for nothing.
+            if (this._isStale(myTurn)) return;
+
+            let mulawBuffer;
+            try {
+                mulawBuffer = await synthesizeSpeech(sentence);
+            } catch (ttsErr) {
+                console.error(`[PIPELINE:${this.callInfo.callSid}] TTS error on a sentence:`, ttsErr.message);
+                continue; // skip this sentence, keep going rather than losing the whole reply
+            }
+
+            if (this._isStale(myTurn)) return;
+
+            if (!started) {
+                this._beginStream();
+                started = true;
+            }
+            this._queueAudio(mulawBuffer);
+        }
+
+        if (started) {
+            this._finishStream();
+        } else {
+            // Every sentence failed to synthesize — nothing got said this turn.
+            this._endTurnIfCurrent(myTurn);
+        }
+    }
+
+    /**
+     * Start real-time-paced playback (160-byte/20ms frames) with the first
+     * synthesized sentence's audio already queued. _queueAudio() appends
+     * further sentences as they arrive; the interval keeps running even
+     * through a momentarily-empty queue as long as _streamFinished is false,
+     * so a slower sentence 2 doesn't get treated as "done" and prematurely
+     * stop playback / start the silence watchdog mid-reply.
+     */
+    _beginStream() {
+        this._stopPlayback();
+        this.isBotSpeaking = true;
+        this._streamFinished = false;
+
+        this._playbackTimer = setInterval(() => {
+            if (this._playbackQueue.length === 0) {
+                if (this._streamFinished) {
+                    this._stopPlayback();
+                    // Natural completion (not a barge-in interruption) — the bot
+                    // just finished talking and is now waiting on the caller.
+                    this._startSilenceWatchdog();
+                }
+                // else: still waiting on the next sentence's synthesis — send
+                // nothing this tick, keep the interval alive.
+                return;
+            }
+            const chunk = this._playbackQueue.shift();
+            this.sendAudioToCall(chunk.toString('base64'));
+        }, FRAME_MS);
+    }
+
+    /**
+     * Append a synthesized sentence's audio to the currently-streaming queue.
+     * @param {Buffer} mulawBuffer
+     */
+    _queueAudio(mulawBuffer) {
+        for (let offset = 0; offset < mulawBuffer.length; offset += FRAME_BYTES) {
+            this._playbackQueue.push(mulawBuffer.subarray(offset, offset + FRAME_BYTES));
+        }
+    }
+
+    /**
+     * Mark the stream as complete — no more sentences are coming. Playback
+     * will stop naturally once the queue drains.
+     */
+    _finishStream() {
+        this._streamFinished = true;
+    }
+
+    /**
+     * Stop any in-flight audio playback (used on barge-in and call teardown).
+     */
+    _stopPlayback() {
+        if (this._playbackTimer) {
+            clearInterval(this._playbackTimer);
+            this._playbackTimer = null;
+        }
+        this._playbackQueue = [];
+        this._streamFinished = true;
+        this.isBotSpeaking = false;
+    }
+
+    /**
+     * Start (or restart) the no-response watchdog. If the caller hasn't said
+     * anything by the time it fires, the bot nudges them rather than sitting
+     * in dead air — this is a live call, so silence needs to be broken
+     * proactively. Cleared as soon as real caller speech starts, or a new
+     * turn claims control for any other reason (see _beginTurn()).
+     */
+    _startSilenceWatchdog() {
+        this._clearSilenceWatchdog();
+        this._silenceWatchdogTimer = setTimeout(() => {
+            this._handleCallerSilence();
+        }, SILENCE_WATCHDOG_MS);
+    }
+
+    _clearSilenceWatchdog() {
+        if (this._silenceWatchdogTimer) {
+            clearTimeout(this._silenceWatchdogTimer);
+            this._silenceWatchdogTimer = null;
+        }
+    }
+
+    /**
+     * Fired when the caller has gone quiet for SILENCE_WATCHDOG_MS. Proactively
+     * speaks again instead of waiting indefinitely. Capped at MAX_SILENCE_RETRIES
+     * consecutive nudges so a truly empty line (call not properly hung up,
+     * caller stepped away) doesn't have the bot talking to itself forever.
+     */
+    async _handleCallerSilence() {
+        this._silenceRetryCount++;
+        if (this._silenceRetryCount > MAX_SILENCE_RETRIES) {
+            console.log(`[PIPELINE:${this.callInfo.callSid}] No response after ${MAX_SILENCE_RETRIES} nudges — giving up`);
+            return;
+        }
+
+        console.log(`[PIPELINE:${this.callInfo.callSid}] No response for ${SILENCE_WATCHDOG_MS}ms — nudging caller (attempt ${this._silenceRetryCount}/${MAX_SILENCE_RETRIES})`);
+        const myTurn = this._beginTurn();
+        await this._respondAndSpeak(
+            '(The customer has not responded for a few seconds. Politely check if they are still on the line and briefly repeat your last question.)',
+            myTurn
+        );
+    }
+}
+
+/**
+ * Convert PCM16 Int16Array (8kHz, mono) to WAV Buffer.
+ * @param {Int16Array} pcm16
+ * @returns {Buffer}
+ */
+function pcm16ToWav(pcm16) {
+    const sampleRate = 8000;
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+    const blockAlign = numChannels * (bitsPerSample / 8);
+    const dataSize = pcm16.length * 2;
+    const header = Buffer.alloc(44);
+
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + dataSize, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(numChannels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(dataSize, 40);
+
+    const pcmBuf = Buffer.alloc(dataSize);
+    for (let i = 0; i < pcm16.length; i++) {
+        pcmBuf.writeInt16LE(pcm16[i], i * 2);
+    }
+
+    return Buffer.concat([header, pcmBuf]);
+}
+
+module.exports = { VoicePipeline };

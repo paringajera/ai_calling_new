@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Bot Live Audio Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="brand">
+                <div class="logo-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="22"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Voice Live Monitor & Talk</h1>
+                    <p class="subtitle">Real-time Telephony Media Stream Control</p>
+                </div>
+            </div>
+            <div class="server-status">
+                <span class="status-dot disconnected" id="serverStatusDot"></span>
+                <span id="serverStatusText">Connecting...</span>
+            </div>
+        </header>
+
+        <!-- Main Content Grid -->
+        <main class="dashboard-grid">
+            <!-- Active Call Card -->
+            <section class="card call-info-card">
+                <div class="card-header">
+                    <h2>Active Call Details</h2>
+                    <span class="badge" id="callStateBadge">No Active Call</span>
+                </div>
+                <div class="call-metrics">
+                    <div class="metric">
+                        <span class="metric-label">Caller (From)</span>
+                        <span class="metric-value" id="callFrom">--</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Recipient (To)</span>
+                        <span class="metric-value" id="callTo">--</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Stream SID</span>
+                        <span class="metric-value code" id="streamSid">--</span>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">Duration</span>
+                        <span class="metric-value" id="callDuration">00:00</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Audio Live Listening (Receive) Card -->
+            <section class="card audio-card">
+                <div class="card-header">
+                    <h2>Live Call Audio (Listening)</h2>
+                    <div class="audio-controls">
+                        <button id="toggleListenBtn" class="btn btn-secondary" disabled>
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                            </svg>
+                            Mute Speaker
+                        </button>
+                    </div>
+                </div>
+                <div class="visualizer-container">
+                    <canvas id="incomingVisualizer"></canvas>
+                    <div class="visualizer-overlay" id="visualizerOverlay">Waiting for incoming call audio...</div>
+                </div>
+                <div class="audio-stats">
+                    <span>Received Chunks: <strong id="rxChunks">0</strong></span>
+                    <span>Payload Rate: <strong id="rxRate">0 KB/s</strong></span>
+                </div>
+            </section>
+
+            <!-- Send Audio (Talk / Microphone / Presets) Card -->
+            <section class="card talk-card">
+                <div class="card-header">
+                    <h2>Send Audio to Caller</h2>
+                    <span class="badge badge-outline" id="txStatusBadge">Idle</span>
+                </div>
+                
+                <div class="mic-controls">
+                    <button id="micBtn" class="btn btn-primary btn-large" disabled>
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                            <line x1="12" y1="19" x2="12" y2="23"/>
+                            <line x1="8" y1="23" x2="16" y2="23"/>
+                        </svg>
+                        <span id="micBtnText">Push to Talk</span>
+                    </button>
+                    <p class="mic-hint">Click & Hold or Toggle to stream your microphone audio live into the phone call.</p>
+                </div>
+
+                <div class="audio-presets">
+                    <h3>Quick Audio Presets</h3>
+                    <div class="preset-buttons">
+                        <button class="btn btn-preset" id="sendGreetingBtn" disabled>👋 Greeting ("Hello")</button>
+                        <button class="btn btn-preset" id="sendHoldBtn" disabled>🎵 Hold Tone</button>
+                        <button class="btn btn-preset" id="sendBeepBtn" disabled>🔔 Beep Tone</button>
+                    </div>
+                </div>
+
+                <div class="audio-stats">
+                    <span>Sent Chunks: <strong id="txChunks">0</strong></span>
+                    <span>Mic Status: <strong id="micStateText">Inactive</strong></span>
+                </div>
+            </section>
+
+            <!-- Web Call (LiveKit WebRTC) Card -->
+            <section class="card">
+                <div class="card-header">
+                    <h2>Web Call — Talk to Dimple</h2>
+                    <span class="badge" id="webCallStatus">Not connected</span>
+                </div>
+                <p class="mic-hint">Talk to the AI agent directly from your browser mic over WebRTC, separate from the phone line.</p>
+                <div class="mic-controls">
+                    <button id="webCallStartBtn" class="btn btn-primary btn-large">Start Web Call</button>
+                    <button id="webCallEndBtn" class="btn btn-secondary" disabled>End Call</button>
+                </div>
+                <audio id="webCallAudio" autoplay></audio>
+            </section>
+        </main>
+    </div>
+
+    <script src="app.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+    <script src="livekit-call.js"></script>
+</body>
+</html>

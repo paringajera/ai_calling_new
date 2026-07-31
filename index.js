@@ -1,0 +1,310 @@
+require('dotenv').config();
+const WebSocket = require('ws');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const url = require('url');
+
+const { VoicePipeline } = require('./voice');
+const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
+// Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
+const activeCalls = new Map();
+
+// Set of connected dashboard browser clients
+const dashboardClients = new Set();
+
+/**
+ * Create a fresh LiveKit room, join Dimple into it as a bot, and mint a
+ * browser access token for a WebRTC "web call" — a separate voice channel
+ * from the telephony pipeline above, reusing the same VoicePipeline.
+ */
+async function handleLiveKitConnect(req, res, parsedUrl) {
+    try {
+        const callerName = (parsedUrl.query.name || 'Web Caller').toString().slice(0, 64);
+        const roomName = `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const identity = `caller-${Math.random().toString(36).slice(2, 10)}`;
+
+        await startLiveKitBot(roomName);
+        const token = await mintToken(identity, roomName, { name: callerName });
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, url: process.env.LIVEKIT_URL, token, roomName }));
+    } catch (err) {
+        console.error('[LIVEKIT] Failed to start web call:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+// Create an HTTP server to serve static files for the Web Dashboard & API status
+const server = http.createServer((req, res) => {
+    const parsedUrl = url.parse(req.url, true);
+
+    if (parsedUrl.pathname === '/api/livekit/connect') {
+        return handleLiveKitConnect(req, res, parsedUrl);
+    }
+
+    let filePath = path.join(__dirname, 'public', parsedUrl.pathname === '/' ? 'index.html' : parsedUrl.pathname);
+
+    // Security check: restrict paths inside public folder
+    if (!filePath.startsWith(path.join(__dirname, 'public'))) {
+        res.writeHead(403);
+        return res.end('Forbidden');
+    }
+
+    fs.stat(filePath, (err, stats) => {
+        if (err || !stats.isFile()) {
+            // API Status endpoint fallback
+            if (parsedUrl.pathname === '/status') {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({
+                    success: true,
+                    activeCallsCount: activeCalls.size,
+                    dashboardClientsCount: dashboardClients.size
+                }));
+            }
+            res.writeHead(404, { 'Content-Type': 'text/plain' });
+            return res.end('404 Not Found');
+        }
+
+        const ext = path.extname(filePath);
+        const mimeTypes = {
+            '.html': 'text/html',
+            '.js': 'application/javascript',
+            '.css': 'text/css',
+            '.json': 'application/json',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.ico': 'image/x-icon'
+        };
+
+        const contentType = mimeTypes[ext] || 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': contentType });
+        fs.createReadStream(filePath).pipe(res);
+    });
+});
+
+// Attach the WebSocket server to the HTTP server
+const wss = new WebSocket.Server({ server });
+
+wss.on('connection', (ws, req) => {
+    const parsedUrl = url.parse(req.url, true);
+    const clientType = parsedUrl.query.clientType;
+
+    if (clientType === 'dashboard') {
+        // --- BROWSER DASHBOARD CLIENT ---
+        console.log('\n[DASHBOARD] Web browser client connected');
+        dashboardClients.add(ws);
+
+        // Send current active call state to newly connected dashboard
+        const firstActiveCall = activeCalls.values().next().value;
+        if (firstActiveCall) {
+            ws.send(JSON.stringify({
+                type: 'STATUS',
+                activeCall: {
+                    streamSid: firstActiveCall.streamSid,
+                    callSid: firstActiveCall.callSid,
+                    from: firstActiveCall.from,
+                    to: firstActiveCall.to
+                }
+            }));
+        } else {
+            ws.send(JSON.stringify({ type: 'STATUS', activeCall: null }));
+        }
+
+        ws.on('message', (message) => {
+            try {
+                const data = JSON.parse(message);
+                if (data.type === 'SEND_AUDIO' && data.streamSid && data.payload) {
+                    // Send audio from dashboard to the active telephony call stream
+                    const targetCall = activeCalls.get(data.streamSid);
+                    if (targetCall && targetCall.ws.readyState === WebSocket.OPEN) {
+                        const mediaResponseMessage = {
+                            event: 'media',
+                            streamSid: data.streamSid,
+                            media: {
+                                payload: data.payload
+                            }
+                        };
+                        targetCall.ws.send(JSON.stringify(mediaResponseMessage));
+                    }
+                }
+            } catch (err) {
+                console.error('[DASHBOARD] Error processing message:', err);
+            }
+        });
+
+        ws.on('close', () => {
+            console.log('[DASHBOARD] Web browser client disconnected');
+            dashboardClients.delete(ws);
+        });
+
+        return;
+    }
+
+    // --- TELEPHONY MEDIA STREAM CLIENT ---
+    console.log('\n--- NEW TELEPHONY CLIENT CONNECTED ---');
+
+    let currentStreamSid = null;
+    let aiPipeline = null;
+
+    ws.on('message', (message) => {
+        try {
+            const data = JSON.parse(message);
+
+            switch (data.event) {
+                case 'connected':
+                    console.log('[EVENT] Handshake received: Connected event acknowledged.');
+                    break;
+
+                case 'start':
+                    currentStreamSid = data.streamSid;
+                    const callDetails = {
+                        ws: ws,
+                        streamSid: currentStreamSid,
+                        callSid: data.start.callSid,
+                        from: data.start.from,
+                        to: data.start.to,
+                        direction: data.start.direction
+                    };
+                    activeCalls.set(currentStreamSid, callDetails);
+
+                    console.log(`[EVENT] Stream started! SID: ${currentStreamSid}`);
+                    console.log(`        Call SID : ${data.start.callSid}`);
+                    console.log(`        From     : ${data.start.from}`);
+                    console.log(`        To       : ${data.start.to}`);
+
+                    // Initialize AI Pipeline
+                    aiPipeline = new VoicePipeline(
+                        { callSid: data.start.callSid, from: data.start.from, to: data.start.to, streamSid: currentStreamSid },
+                        (base64Payload, onSent) => {
+                            // Send audio back to the telephony client
+                            if (ws.readyState === WebSocket.OPEN) {
+                                ws.send(JSON.stringify({
+                                    event: 'media',
+                                    streamSid: currentStreamSid,
+                                    media: {
+                                        payload: base64Payload
+                                    }
+                                }), (err) => {
+                                    if (onSent) onSent();
+                                });
+                            }
+
+                            // Also relay the bot's own voice to listening dashboards —
+                            // otherwise a web listener only ever hears the caller's side.
+                            // Tagged 'bot' so the client mixes it separately from the
+                            // caller's stream instead of interleaving the two into noise.
+                            broadcastToDashboards({
+                                type: 'CALL_AUDIO',
+                                streamSid: currentStreamSid,
+                                payload: base64Payload,
+                                source: 'bot'
+                            });
+                        }
+                    );
+
+                    // Speak the opening line immediately instead of waiting for the caller
+                    aiPipeline.start().catch(err => {
+                        console.error(`[PIPELINE] Greeting failed for ${currentStreamSid}:`, err.message);
+                    });
+
+                    // Broadcast CALL_START to all connected browser dashboards
+                    broadcastToDashboards({
+                        type: 'CALL_START',
+                        call: {
+                            streamSid: currentStreamSid,
+                            callSid: data.start.callSid,
+                            from: data.start.from,
+                            to: data.start.to
+                        }
+                    });
+                    break;
+
+                case 'media':
+                    const audioPayload = data.media.payload;
+
+                    // Feed audio to AI Pipeline
+                    if (aiPipeline) {
+                        aiPipeline.processAudioChunk(audioPayload);
+                    }
+
+                    // Relay incoming live audio chunk to all connected browser dashboards
+                    if (currentStreamSid) {
+                        broadcastToDashboards({
+                            type: 'CALL_AUDIO',
+                            streamSid: currentStreamSid,
+                            payload: audioPayload,
+                            source: 'caller'
+                        });
+                    }
+                    break;
+
+                case 'dtmf':
+                    console.log(`[EVENT] DTMF digit pressed by user: ${data.dtmf.digit}`);
+                    break;
+
+                case 'mark':
+                    console.log(`[EVENT] Mark event received: ${data.mark.name}`);
+                    break;
+
+                case 'stop':
+                    console.log(`[EVENT] Stream stopped: ${data.streamSid}. Reason: ${data.stop?.reason}`);
+                    if (aiPipeline) {
+                        aiPipeline.destroy();
+                        aiPipeline = null;
+                    }
+                    if (currentStreamSid) {
+                        activeCalls.delete(currentStreamSid);
+                        broadcastToDashboards({
+                            type: 'CALL_STOP',
+                            streamSid: currentStreamSid
+                        });
+                    }
+                    break;
+
+                default:
+                    console.log(`[EVENT] Unhandled event type: ${data.event}`);
+            }
+        } catch (error) {
+            console.error('Error parsing message from telephony platform:', error);
+        }
+    });
+
+    ws.on('close', () => {
+        console.log('--- TELEPHONY CLIENT DISCONNECTED ---\n');
+        if (aiPipeline) {
+            aiPipeline.destroy();
+            aiPipeline = null;
+        }
+        if (currentStreamSid) {
+            activeCalls.delete(currentStreamSid);
+            broadcastToDashboards({
+                type: 'CALL_STOP',
+                streamSid: currentStreamSid
+            });
+        }
+    });
+
+    ws.on('error', (error) => {
+        console.error('Telephony WebSocket error:', error);
+    });
+});
+
+// Helper function to broadcast messages to all connected Web Dashboard clients
+function broadcastToDashboards(messageObj) {
+    const jsonStr = JSON.stringify(messageObj);
+    for (const client of dashboardClients) {
+        if (client.readyState === WebSocket.OPEN) {
+            client.send(jsonStr);
+        }
+    }
+}
+
+const PORT = process.env.PORT || 8080;
+server.listen(PORT, () => {
+    console.log(`\n======================================================`);
+    console.log(`🚀 WSS / HTTP Server is running on port ${PORT}`);
+    console.log(`💻 Web Dashboard: http://localhost:${PORT}`);
+    console.log(`======================================================\n`);
+});

@@ -7,6 +7,7 @@ const url = require('url');
 
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
+const { clickToCall } = require('./voice/smartflo');
 const callLogger = require('./logs/callLogger');
 const auth = require('./auth/session');
 // Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
@@ -34,6 +35,44 @@ async function handleLiveKitConnect(req, res, parsedUrl) {
     } catch (err) {
         console.error('[LIVEKIT] Failed to start web call:', err.message);
         res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+/**
+ * GET /api/click-to-call?customer_number=9909369456&call_timeout=120
+ * Triggers a real outbound call via Tata Smartflo: rings this account's own
+ * caller_id number first, then bridges to customer_number once answered.
+ */
+async function handleClickToCall(req, res, parsedUrl) {
+    try {
+        const customerNumberRaw = (parsedUrl.query.customer_number || '').toString().trim();
+        const customerNumber = customerNumberRaw.replace(/^\+/, '');
+
+        if (!customerNumber) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, error: 'customer_number is required' }));
+        }
+        if (!/^\d{7,15}$/.test(customerNumber)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, error: 'customer_number must be digits only (with country code), 7-15 digits' }));
+        }
+
+        let callTimeout = 120;
+        if (parsedUrl.query.call_timeout !== undefined) {
+            callTimeout = parseInt(parsedUrl.query.call_timeout, 10);
+            if (!Number.isFinite(callTimeout) || callTimeout <= 0 || callTimeout > 3600) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, error: 'call_timeout must be a positive number of seconds (max 3600)' }));
+            }
+        }
+
+        const result = await clickToCall({ customerNumber, callTimeout });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, result }));
+    } catch (err) {
+        console.error('[SMARTFLO] click-to-call failed:', err.message);
+        res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, error: err.message }));
     }
 }
@@ -191,6 +230,9 @@ async function handleCallHistoryDates(req, res) {
 }
 
 const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html']);
+// Callable from outside the project (scripts, other services, webhooks) with
+// no login — deliberately excluded from the session-cookie gate below.
+const PUBLIC_API_PATHS = new Set(['/api/click-to-call']);
 
 // Create an HTTP server to serve static files for the Web Dashboard & API status
 const server = http.createServer((req, res) => {
@@ -212,7 +254,7 @@ const server = http.createServer((req, res) => {
             res.writeHead(302, { Location: '/login.html' });
             return res.end();
         }
-        if (parsedUrl.pathname.startsWith('/api/') || parsedUrl.pathname === '/status') {
+        if (!PUBLIC_API_PATHS.has(parsedUrl.pathname) && (parsedUrl.pathname.startsWith('/api/') || parsedUrl.pathname === '/status')) {
             res.writeHead(401, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ success: false, error: 'Not authenticated' }));
         }
@@ -220,6 +262,10 @@ const server = http.createServer((req, res) => {
 
     if (parsedUrl.pathname === '/api/livekit/connect') {
         return handleLiveKitConnect(req, res, parsedUrl);
+    }
+
+    if (parsedUrl.pathname === '/api/click-to-call' && req.method === 'GET') {
+        return handleClickToCall(req, res, parsedUrl);
     }
 
     if (parsedUrl.pathname === '/api/call-history/summary') {

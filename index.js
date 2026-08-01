@@ -8,6 +8,7 @@ const url = require('url');
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
 const { clickToCall } = require('./voice/smartflo');
+const pendingCallContext = require('./voice/pendingCallContext');
 const callLogger = require('./logs/callLogger');
 const auth = require('./auth/session');
 // Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
@@ -39,10 +40,14 @@ async function handleLiveKitConnect(req, res, parsedUrl) {
     }
 }
 
+const MAX_CONTEXT_DATA_LENGTH = 4000;
+
 /**
- * GET /api/click-to-call?customer_number=9909369456&call_timeout=120
+ * GET /api/click-to-call?customer_number=9909369456&call_timeout=120&data=...
  * Triggers a real outbound call via Tata Smartflo: rings this account's own
  * caller_id number first, then bridges to customer_number once answered.
+ * `data`, when non-empty, rides along into that specific call's system
+ * prompt once the telephony WSS stream connects (see pendingCallContext.js).
  */
 async function handleClickToCall(req, res, parsedUrl) {
     try {
@@ -65,6 +70,12 @@ async function handleClickToCall(req, res, parsedUrl) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ success: false, error: 'call_timeout must be a positive number of seconds (max 3600)' }));
             }
+        }
+
+        // Optional — skipped entirely when null/empty, per spec
+        const contextData = (parsedUrl.query.data || '').toString().trim();
+        if (contextData) {
+            pendingCallContext.set(customerNumber, contextData.slice(0, MAX_CONTEXT_DATA_LENGTH));
         }
 
         const result = await clickToCall({ customerNumber, callTimeout });
@@ -433,9 +444,17 @@ wss.on('connection', (ws, req) => {
                     console.log(`        From     : ${data.start.from}`);
                     console.log(`        To       : ${data.start.to}`);
 
+                    // A click-to-call trigger for this number may have left
+                    // extra context waiting — try both legs since which side
+                    // is "the customer" isn't guaranteed by the platform.
+                    const extraContext = pendingCallContext.take(data.start.to) || pendingCallContext.take(data.start.from);
+                    if (extraContext) {
+                        console.log(`[EVENT] Applying click-to-call context to this call's system prompt`);
+                    }
+
                     // Initialize AI Pipeline
                     aiPipeline = new VoicePipeline(
-                        { callSid: data.start.callSid, from: data.start.from, to: data.start.to, streamSid: currentStreamSid },
+                        { callSid: data.start.callSid, from: data.start.from, to: data.start.to, streamSid: currentStreamSid, extraContext },
                         (base64Payload, onSent) => {
                             // Send audio back to the telephony client
                             if (ws.readyState === WebSocket.OPEN) {

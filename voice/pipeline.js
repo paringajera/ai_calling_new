@@ -50,7 +50,7 @@ function splitIntoSentences(text) {
 
 class VoicePipeline {
     /**
-     * @param {Object} callInfo           - { callSid, from, to, streamSid }
+     * @param {Object} callInfo           - { callSid, from, to, streamSid, extraContext }
      * @param {Function} sendAudioToCall  - Callback to send base64 μ-law back into the call
      * @param {Function} [onTranscript]   - Optional: called with (role, text) for logging
      */
@@ -67,7 +67,7 @@ class VoicePipeline {
         this._turnId = 0; // monotonic turn counter — lets a stale, overlapping turn detect it's been superseded
         this._silenceWatchdogTimer = null;
         this._silenceRetryCount = 0;
-        this.session = new CallSession(callInfo.callSid, callInfo.from, callInfo.to);
+        this.session = new CallSession(callInfo.callSid, callInfo.from, callInfo.to, callInfo.extraContext);
 
         // Initialize VAD with speech-end callback
         this.vad = new VoiceActivityDetector(

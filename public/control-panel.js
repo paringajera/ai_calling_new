@@ -28,10 +28,21 @@ document.addEventListener('DOMContentLoaded', () => {
         return div.innerHTML;
     }
 
+    // A session can expire (or get revoked) while this tab stays open —
+    // bounce back to login instead of leaving the page showing stale/broken data.
+    function redirectIfUnauthenticated(res) {
+        if (res.status === 401) {
+            window.location.href = 'login.html';
+            return true;
+        }
+        return false;
+    }
+
     async function loadDates() {
         let dates = [];
         try {
             const res = await fetch('/api/call-history/dates');
+            if (redirectIfUnauthenticated(res)) return;
             const data = await res.json();
             if (data.success) dates = data.dates;
         } catch (err) {
@@ -54,6 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
         emptyState.style.display = 'none';
         try {
             const res = await fetch('/api/call-history?date=' + encodeURIComponent(dateStr));
+            if (redirectIfUnauthenticated(res)) return;
             const data = await res.json();
             if (!data.success) throw new Error(data.error || 'Failed to load call history');
             renderRows(data.calls || []);
@@ -126,6 +138,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     dateSelect.addEventListener('change', () => loadHistory(dateSelect.value));
     refreshBtn.addEventListener('click', () => loadHistory(dateSelect.value));
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+        try {
+            await fetch('/api/logout', { method: 'POST' });
+        } catch (err) {
+            console.error('[LOGOUT] Request failed:', err);
+        }
+        window.location.href = 'login.html';
+    });
 
     (async () => {
         await loadDates();

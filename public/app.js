@@ -141,9 +141,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const callStateBadge = document.getElementById('callStateBadge');
     const callFrom = document.getElementById('callFrom');
     const callTo = document.getElementById('callTo');
+    const callDirectionEl = document.getElementById('callDirection');
+    const callSidEl = document.getElementById('callSid');
     const streamSidEl = document.getElementById('streamSid');
     const callDurationEl = document.getElementById('callDuration');
-    
+
+    // KPI Row Elements
+    const kpiActiveCallsEl = document.getElementById('kpiActiveCalls');
+    const kpiCallsTodayEl = document.getElementById('kpiCallsToday');
+    const kpiCallsTodayDeltaEl = document.getElementById('kpiCallsTodayDelta');
+    const kpiAvgDurationEl = document.getElementById('kpiAvgDuration');
+    const kpiAvgDurationDeltaEl = document.getElementById('kpiAvgDurationDelta');
+    const kpiTalkTimeEl = document.getElementById('kpiTalkTime');
+    const kpiTalkTimeDeltaEl = document.getElementById('kpiTalkTimeDelta');
+
     const toggleListenBtn = document.getElementById('toggleListenBtn');
     const visualizerOverlay = document.getElementById('visualizerOverlay');
     const rxChunksEl = document.getElementById('rxChunks');
@@ -404,7 +415,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
+            if (event.code === 4401) {
+                console.log('[WSS] Session expired — redirecting to login');
+                window.location.href = 'login.html';
+                return;
+            }
             console.log('[WSS] Disconnected. Reconnecting in 2s...');
             serverStatusDot.className = 'status-dot disconnected';
             serverStatusText.textContent = 'Disconnected (Reconnecting...)';
@@ -423,6 +439,8 @@ document.addEventListener('DOMContentLoaded', () => {
         callStateBadge.textContent = 'Call Live';
         callFrom.textContent = callInfo.from || 'Unknown';
         callTo.textContent = callInfo.to || 'Unknown';
+        callDirectionEl.textContent = callInfo.direction || '--';
+        callSidEl.textContent = callInfo.callSid || '--';
         streamSidEl.textContent = callInfo.streamSid;
 
         visualizerOverlay.style.display = 'none';
@@ -441,6 +459,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (audioCtx && audioCtx.state === 'suspended') {
             audioCtx.resume();
         }
+
+        refreshDashboardSummary();
     }
 
     function handleCallStop() {
@@ -449,6 +469,8 @@ document.addEventListener('DOMContentLoaded', () => {
         callStateBadge.textContent = 'No Active Call';
         callFrom.textContent = '--';
         callTo.textContent = '--';
+        callDirectionEl.textContent = '--';
+        callSidEl.textContent = '--';
         streamSidEl.textContent = '--';
         callDurationEl.textContent = '00:00';
 
@@ -467,6 +489,91 @@ document.addEventListener('DOMContentLoaded', () => {
         stopVisualizer();
         if (audioCtx && audioCtx.state !== 'suspended') {
             audioCtx.suspend();
+        }
+
+        // A call just ended and was persisted to today's log — refresh the
+        // KPI row rather than waiting for the next periodic poll.
+        refreshDashboardSummary();
+    }
+
+    // ── KPI Row ─────────────────────────────────────────────────────────────
+
+    function formatHMS(totalSeconds) {
+        const secs = Math.max(0, Math.round(totalSeconds));
+        const h = Math.floor(secs / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        const s = secs % 60;
+        return [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+    }
+
+    function formatMS(totalSeconds) {
+        const secs = Math.max(0, Math.round(totalSeconds));
+        const m = Math.floor(secs / 60);
+        const s = secs % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    // Signed, direction-neutral delta text — whether "more" is good or bad
+    // depends on context we don't know (a busier day, a longer call), so this
+    // reports the comparison without asserting a value judgment via color.
+    function renderDelta(el, current, previous, formatFn) {
+        if (!Number.isFinite(current) || !Number.isFinite(previous)) {
+            el.textContent = '';
+            return;
+        }
+        const diff = current - previous;
+        if (diff === 0) {
+            el.textContent = 'Same as yesterday';
+            return;
+        }
+        const arrow = diff > 0 ? '↑' : '↓';
+        const magnitude = formatFn ? formatFn(Math.abs(diff)) : Math.abs(diff);
+        el.textContent = `${arrow} ${magnitude} vs yesterday`;
+    }
+
+    // A session can expire (or get revoked) while this tab stays open —
+    // bounce back to login instead of leaving the page showing stale/broken data.
+    function redirectIfUnauthenticated(res) {
+        if (res.status === 401) {
+            window.location.href = 'login.html';
+            return true;
+        }
+        return false;
+    }
+
+    async function refreshDashboardSummary() {
+        try {
+            const [statusRes, summaryRes] = await Promise.all([
+                fetch('/status'),
+                fetch('/api/call-history/summary')
+            ]);
+            if (redirectIfUnauthenticated(statusRes) || redirectIfUnauthenticated(summaryRes)) return;
+            const status = await statusRes.json();
+            const summary = await summaryRes.json();
+
+            if (status.success) {
+                kpiActiveCallsEl.textContent = status.activeCallsCount;
+            }
+
+            if (summary.success) {
+                const { today, previous } = summary;
+                kpiCallsTodayEl.textContent = today.totalCalls;
+                renderDelta(kpiCallsTodayDeltaEl, today.totalCalls, previous.totalCalls, n => n);
+
+                kpiAvgDurationEl.textContent = formatMS(today.avgDurationSec);
+                // Only compare averages when both days actually had calls —
+                // a day with zero calls has no real average to compare against.
+                if (today.totalCalls > 0 && previous.totalCalls > 0) {
+                    renderDelta(kpiAvgDurationDeltaEl, today.avgDurationSec, previous.avgDurationSec, formatMS);
+                } else {
+                    kpiAvgDurationDeltaEl.textContent = '';
+                }
+
+                kpiTalkTimeEl.textContent = formatHMS(today.totalDurationSec);
+                renderDelta(kpiTalkTimeDeltaEl, today.totalDurationSec, previous.totalDurationSec, formatHMS);
+            }
+        } catch (err) {
+            console.error('[DASHBOARD] Failed to refresh summary KPIs:', err);
         }
     }
 
@@ -624,6 +731,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadSystemPrompt() {
         try {
             const response = await fetch('/api/prompt');
+            if (redirectIfUnauthenticated(response)) return;
             const data = await response.json();
             if (data.success) {
                 systemPromptArea.value = data.prompt;
@@ -672,7 +780,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Logout
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+        try {
+            await fetch('/api/logout', { method: 'POST' });
+        } catch (err) {
+            console.error('[LOGOUT] Request failed:', err);
+        }
+        window.location.href = 'login.html';
+    });
+
     // Start WebSocket connection
     connectWebSocket();
     loadSystemPrompt();
+    refreshDashboardSummary();
+    // Fallback poll — call-start/stop events already trigger an immediate
+    // refresh, this just covers e.g. the day rolling over to a new log file.
+    setInterval(refreshDashboardSummary, 60000);
 });

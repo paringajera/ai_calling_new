@@ -8,6 +8,7 @@ const url = require('url');
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
 const callLogger = require('./logs/callLogger');
+const auth = require('./auth/session');
 // Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
 const activeCalls = new Map();
 
@@ -100,6 +101,83 @@ async function handleCallHistory(req, res, parsedUrl) {
     }
 }
 
+async function handleCallHistorySummary(req, res, parsedUrl) {
+    try {
+        const dateParam = (parsedUrl.query.date || '').toString();
+        const dKey = callLogger.DATE_KEY_RE.test(dateParam) ? dateParam : callLogger.dateKey(new Date());
+        const prevKey = callLogger.previousDateKey(dKey);
+
+        const [today, previous] = await Promise.all([
+            callLogger.getDailySummary(dKey),
+            callLogger.getDailySummary(prevKey)
+        ]);
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+            success: true,
+            date: dKey,
+            previousDate: prevKey,
+            activeCallsCount: activeCalls.size,
+            today,
+            previous
+        }));
+    } catch (err) {
+        console.error('[CALL HISTORY] Failed to build summary:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+function handleLogin(req, res) {
+    let body = '';
+    req.on('data', chunk => {
+        body += chunk.toString();
+    });
+    req.on('end', () => {
+        const ip = req.socket.remoteAddress || 'unknown';
+
+        if (auth.isLockedOut(ip)) {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, error: 'Too many failed attempts. Try again in a few minutes.' }));
+        }
+
+        try {
+            const data = JSON.parse(body || '{}');
+            if (auth.checkCredentials(data.username, data.password)) {
+                auth.clearFailedAttempts(ip);
+                const token = auth.createSession();
+                res.writeHead(200, {
+                    'Content-Type': 'application/json',
+                    'Set-Cookie': `session=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=${Math.floor(auth.SESSION_TTL_MS / 1000)}`
+                });
+                res.end(JSON.stringify({ success: true }));
+            } else {
+                auth.recordFailedAttempt(ip);
+                res.writeHead(401, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: false, error: 'Invalid username or password' }));
+            }
+        } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Invalid request' }));
+        }
+    });
+}
+
+function handleLogout(req, res) {
+    const cookies = auth.parseCookies(req.headers.cookie);
+    auth.destroySession(cookies.session);
+    res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0'
+    });
+    res.end(JSON.stringify({ success: true }));
+}
+
+function isAuthenticated(req) {
+    const cookies = auth.parseCookies(req.headers.cookie);
+    return auth.isValidSession(cookies.session);
+}
+
 async function handleCallHistoryDates(req, res) {
     try {
         const dates = callLogger.getAvailableDates();
@@ -112,20 +190,48 @@ async function handleCallHistoryDates(req, res) {
     }
 }
 
+const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html']);
+
 // Create an HTTP server to serve static files for the Web Dashboard & API status
 const server = http.createServer((req, res) => {
     const parsedUrl = url.parse(req.url, true);
+
+    // Login/logout must stay reachable without a session
+    if (parsedUrl.pathname === '/api/login' && req.method === 'POST') {
+        return handleLogin(req, res);
+    }
+    if (parsedUrl.pathname === '/api/logout' && req.method === 'POST') {
+        return handleLogout(req, res);
+    }
+
+    const authed = isAuthenticated(req);
+    if (!authed) {
+        // Real dashboard pages redirect to login; everything under /api/
+        // (and /status) gets a 401 instead of leaking data to a bare fetch.
+        if (PROTECTED_PAGES.has(parsedUrl.pathname)) {
+            res.writeHead(302, { Location: '/login.html' });
+            return res.end();
+        }
+        if (parsedUrl.pathname.startsWith('/api/') || parsedUrl.pathname === '/status') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, error: 'Not authenticated' }));
+        }
+    }
 
     if (parsedUrl.pathname === '/api/livekit/connect') {
         return handleLiveKitConnect(req, res, parsedUrl);
     }
 
-    if (parsedUrl.pathname === '/api/call-history') {
-        return handleCallHistory(req, res, parsedUrl);
+    if (parsedUrl.pathname === '/api/call-history/summary') {
+        return handleCallHistorySummary(req, res, parsedUrl);
     }
 
     if (parsedUrl.pathname === '/api/call-history/dates') {
         return handleCallHistoryDates(req, res);
+    }
+
+    if (parsedUrl.pathname === '/api/call-history') {
+        return handleCallHistory(req, res, parsedUrl);
     }
 
     if (parsedUrl.pathname === '/api/prompt') {
@@ -185,6 +291,18 @@ wss.on('connection', (ws, req) => {
 
     if (clientType === 'dashboard') {
         // --- BROWSER DASHBOARD CLIENT ---
+        // Telephony connections (below) come from the telephony provider
+        // server-to-server and never carry a browser session cookie, so only
+        // this branch is gated — checked here rather than at the HTTP upgrade
+        // so the browser's Cookie header (sent automatically on same-origin
+        // WS upgrades) can be read the same way as any other request.
+        const cookies = auth.parseCookies(req.headers.cookie);
+        if (!auth.isValidSession(cookies.session)) {
+            console.log('[DASHBOARD] Rejected WS connection — no valid session');
+            ws.close(4401, 'Unauthorized');
+            return;
+        }
+
         console.log('\n[DASHBOARD] Web browser client connected');
         dashboardClients.add(ws);
 
@@ -197,7 +315,8 @@ wss.on('connection', (ws, req) => {
                     streamSid: firstActiveCall.streamSid,
                     callSid: firstActiveCall.callSid,
                     from: firstActiveCall.from,
-                    to: firstActiveCall.to
+                    to: firstActiveCall.to,
+                    direction: firstActiveCall.direction
                 }
             }));
         } else {
@@ -315,7 +434,8 @@ wss.on('connection', (ws, req) => {
                             streamSid: currentStreamSid,
                             callSid: data.start.callSid,
                             from: data.start.from,
-                            to: data.start.to
+                            to: data.start.to,
+                            direction: data.start.direction
                         }
                     });
                     break;

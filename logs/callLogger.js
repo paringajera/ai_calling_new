@@ -149,4 +149,37 @@ function getAvailableDates() {
         .reverse();
 }
 
-module.exports = { appendCallRecord, getCallHistory, getAvailableDates, dateKey, DATE_KEY_RE };
+function parseDurationToSeconds(durationStr) {
+    const parts = String(durationStr || '0:0').split(':').map(Number);
+    const [mins, secs] = parts.length === 2 ? parts : [0, 0];
+    return (mins || 0) * 60 + (secs || 0);
+}
+
+/**
+ * Aggregate KPIs for a single day — feeds the dashboard's stat tiles.
+ * @param {string} dKey - YYYY-MM-DD
+ */
+async function getDailySummary(dKey) {
+    const rows = await getCallHistory(dKey);
+    const totalCalls = rows.length;
+    const totalDurationSec = rows.reduce((sum, r) => sum + parseDurationToSeconds(r.duration), 0);
+    const avgDurationSec = totalCalls > 0 ? totalDurationSec / totalCalls : 0;
+    return { totalCalls, totalDurationSec, avgDurationSec };
+}
+
+/** @param {string} dKey - YYYY-MM-DD @returns {string} the previous calendar day's key */
+function previousDateKey(dKey) {
+    const d = new Date(`${dKey}T00:00:00`);
+    d.setDate(d.getDate() - 1);
+    return dateKey(d);
+}
+
+module.exports = {
+    appendCallRecord,
+    getCallHistory,
+    getAvailableDates,
+    getDailySummary,
+    dateKey,
+    previousDateKey,
+    DATE_KEY_RE
+};

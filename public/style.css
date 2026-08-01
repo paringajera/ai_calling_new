@@ -116,8 +116,7 @@ body {
 
 /* Card Styling */
 .card {
-    background: var(--bg-card);
-    backdrop-filter: blur(12px);
+    background: #141a2a; /* Solid dark background to prevent Chrome scroll repaint lag */
     border: 1px solid var(--bg-card-border);
     border-radius: 16px;
     padding: 1.5rem;

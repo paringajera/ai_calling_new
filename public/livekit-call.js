@@ -52,6 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await room.disconnect();
             room = null;
         }
+        audioEl.srcObject = null;
         resetUI();
     }
 

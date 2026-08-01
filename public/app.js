@@ -78,6 +78,61 @@ function uint8ArrayToBase64(bytes) {
 }
 
 
+// Fixed-capacity sample queue backed by a typed array. Audio chunks arrive
+// every ~20ms and are drained on every hardware audio callback (dozens of
+// times/sec) for as long as a call is live — doing that with a plain Array's
+// push()/splice() allocates and copies a new array on every single call,
+// which floods the GC and is what makes long calls turn the tab (and the
+// browser's compositor) sluggish. A ring buffer does both in O(1) with zero
+// allocation per push/pull.
+class SampleRingBuffer {
+    constructor(capacity) {
+        this.capacity = capacity;
+        this.buffer = new Float32Array(capacity);
+        this.start = 0;
+        this.length = 0;
+    }
+
+    push(samples, len = samples.length) {
+        for (let i = 0; i < len; i++) {
+            const writeIdx = (this.start + this.length) % this.capacity;
+            this.buffer[writeIdx] = samples[i];
+            if (this.length < this.capacity) {
+                this.length++;
+            } else {
+                // Buffer full: drop the oldest sample to make room, same
+                // effect as the old queue's "trim to MAX_QUEUE_SIZE" step.
+                this.start = (this.start + 1) % this.capacity;
+            }
+        }
+    }
+
+    // Fills `out` with up to out.length samples (zero-padded if underrun).
+    pull(out) {
+        const n = Math.min(out.length, this.length);
+        for (let i = 0; i < n; i++) {
+            out[i] = this.buffer[(this.start + i) % this.capacity];
+        }
+        for (let i = n; i < out.length; i++) {
+            out[i] = 0;
+        }
+        this.start = (this.start + n) % this.capacity;
+        this.length -= n;
+    }
+}
+
+// Scratch buffers and helper to avoid GC thrashing/allocations per audio chunk
+let rawBytesScratch = new Uint8Array(16384);
+let pcm16Scratch = new Int16Array(16384);
+let resampleScratch = new Float32Array(16384 * 6);
+
+function ensureBufferCapacity(currentBuffer, requiredSize, Type) {
+    if (currentBuffer.length < requiredSize) {
+        return new Type(requiredSize * 2);
+    }
+    return currentBuffer;
+}
+
 // Main Application Logic
 document.addEventListener('DOMContentLoaded', () => {
     // DOM Elements
@@ -134,12 +189,17 @@ document.addEventListener('DOMContentLoaded', () => {
     // in separate queues and mix at the output stage instead, like a real call.
     let audioCtx = null;
     let audioPlaybackNode = null;
-    let callerAudioQueue = [];
-    let botAudioQueue = [];
     const MAX_QUEUE_SIZE = 48000 * 2; // 2 seconds buffer max, per queue
+    const callerAudioQueue = new SampleRingBuffer(MAX_QUEUE_SIZE);
+    const botAudioQueue = new SampleRingBuffer(MAX_QUEUE_SIZE);
+    // Scratch buffers reused every audio callback instead of allocating fresh
+    // arrays 20-40+ times per second.
+    const callerScratch = new Float32Array(2048);
+    const botScratch = new Float32Array(2048);
     let micStream = null;
     let micAudioSource = null;
     let micProcessorNode = null;
+    let micAudioCtx = null;
 
     // Canvas dimensions setup
     function resizeCanvas() {
@@ -150,9 +210,28 @@ document.addEventListener('DOMContentLoaded', () => {
     resizeCanvas();
 
     // Audio Visualizer Waveform Animation
+    let visualizerAnimationId = null;
     let audioWaveformData = new Float32Array(64);
+
+    function startVisualizer() {
+        if (!visualizerAnimationId) {
+            drawVisualizer();
+        }
+    }
+
+    function stopVisualizer() {
+        if (visualizerAnimationId) {
+            cancelAnimationFrame(visualizerAnimationId);
+            visualizerAnimationId = null;
+            // Clear canvas to dark blue background when call stops
+            canvasCtx.fillStyle = '#0b0f19';
+            canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+    }
+
     function drawVisualizer() {
-        requestAnimationFrame(drawVisualizer);
+        visualizerAnimationId = requestAnimationFrame(drawVisualizer);
+
         canvasCtx.fillStyle = 'rgba(11, 15, 25, 0.4)';
         canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -179,7 +258,6 @@ document.addEventListener('DOMContentLoaded', () => {
         canvasCtx.lineTo(canvas.width, canvas.height / 2);
         canvasCtx.stroke();
     }
-    drawVisualizer();
 
     function initAudioContext() {
         if (!audioCtx) {
@@ -200,11 +278,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Pull independently from each queue (one may underflow to
                 // silence without affecting the other) and mix them into the
                 // single output channel, same as two parties on a real call.
-                const callerChunk = callerAudioQueue.splice(0, reqLength);
-                const botChunk = botAudioQueue.splice(0, reqLength);
+                callerAudioQueue.pull(callerScratch);
+                botAudioQueue.pull(botScratch);
 
                 for (let i = 0; i < reqLength; i++) {
-                    const mixed = (callerChunk[i] || 0) + (botChunk[i] || 0);
+                    const mixed = callerScratch[i] + botScratch[i];
                     outputBuffer[i] = Math.max(-1, Math.min(1, mixed));
                 }
             };
@@ -222,15 +300,27 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!isListening) return;
         initAudioContext();
 
-        const rawBytes = base64ToUint8Array(base64Payload);
-        const pcm16Samples = mulawDecode(rawBytes);
+        // 1. Decode base64 to raw bytes
+        const binaryString = atob(base64Payload);
+        const len = binaryString.length;
+        rawBytesScratch = ensureBufferCapacity(rawBytesScratch, len, Uint8Array);
+        for (let i = 0; i < len; i++) {
+            rawBytesScratch[i] = binaryString.charCodeAt(i);
+        }
 
+        // 2. Decode μ-law to PCM16
+        pcm16Scratch = ensureBufferCapacity(pcm16Scratch, len, Int16Array);
+        for (let i = 0; i < len; i++) {
+            pcm16Scratch[i] = MULAW_TO_PCM16[rawBytesScratch[i]];
+        }
+
+        // 3. Resample PCM16 to system sample rate
         const srcSampleRate = 8000;
         const targetSampleRate = audioCtx.sampleRate;
         const resampleRatio = targetSampleRate / srcSampleRate;
+        const outputLength = Math.floor(len * resampleRatio);
 
-        const outputLength = Math.floor(pcm16Samples.length * resampleRatio);
-        const resampledFloat32 = new Float32Array(outputLength);
+        resampleScratch = ensureBufferCapacity(resampleScratch, outputLength, Float32Array);
 
         // Linear interpolation resampling from 8kHz to system sample rate (44.1k/48k)
         for (let i = 0; i < outputLength; i++) {
@@ -238,27 +328,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const idxIndex = Math.floor(srcIdx);
             const frac = srcIdx - idxIndex;
 
-            const s1 = (pcm16Samples[idxIndex] || 0) / 32768.0;
-            const s2 = (pcm16Samples[idxIndex + 1] || s1) / 32768.0;
+            const s1 = (pcm16Scratch[idxIndex] || 0) / 32768.0;
+            const s2 = (pcm16Scratch[idxIndex + 1] || s1) / 32768.0;
 
-            resampledFloat32[i] = s1 + frac * (s2 - s1);
+            resampleScratch[i] = s1 + frac * (s2 - s1);
         }
 
-        // Push samples into the queue matching this chunk's source
+        // Push samples into the queue matching this chunk's source (the ring
+        // buffer itself drops the oldest samples if this overflows capacity).
         const queue = source === 'bot' ? botAudioQueue : callerAudioQueue;
-        for (let i = 0; i < resampledFloat32.length; i++) {
-            queue.push(resampledFloat32[i]);
-        }
-
-        // Keep queue size under control
-        if (queue.length > MAX_QUEUE_SIZE) {
-            queue.splice(0, queue.length - MAX_QUEUE_SIZE);
-        }
+        queue.push(resampleScratch, outputLength);
 
         // Update visualizer waveform
-        const step = Math.floor(resampledFloat32.length / audioWaveformData.length);
+        const step = Math.max(1, Math.floor(outputLength / audioWaveformData.length));
         for (let i = 0; i < audioWaveformData.length; i++) {
-            audioWaveformData[i] = resampledFloat32[i * step] || 0;
+            audioWaveformData[i] = resampleScratch[i * step] || 0;
         }
     }
 
@@ -352,6 +436,11 @@ document.addEventListener('DOMContentLoaded', () => {
         callStartTime = Date.now();
         if (durationTimer) clearInterval(durationTimer);
         durationTimer = setInterval(updateCallDuration, 1000);
+
+        startVisualizer();
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
     }
 
     function handleCallStop() {
@@ -374,6 +463,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (isMicRecording) stopMicrophoneStreaming();
         if (durationTimer) clearInterval(durationTimer);
+
+        stopVisualizer();
+        if (audioCtx && audioCtx.state !== 'suspended') {
+            audioCtx.suspend();
+        }
     }
 
     function updateCallDuration() {
@@ -397,7 +491,7 @@ document.addEventListener('DOMContentLoaded', () => {
             micStream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 8000, channelCount: 1 } });
             
             // Create audio graph for processing
-            const micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            micAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
             micAudioSource = micAudioCtx.createMediaStreamSource(micStream);
             
             // Create processor node (buffer size 2048 samples)
@@ -458,6 +552,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (micProcessorNode) {
             micProcessorNode.disconnect();
             micProcessorNode = null;
+        }
+        if (micAudioSource) {
+            micAudioSource.disconnect();
+            micAudioSource = null;
+        }
+        if (micAudioCtx) {
+            // Each push-to-talk session spins up its own AudioContext (tied to
+            // the getUserMedia stream); without closing it here, every toggle
+            // leaks a live audio rendering thread that never gets reclaimed.
+            micAudioCtx.close();
+            micAudioCtx = null;
         }
         micBtn.classList.remove('recording');
         micBtnText.textContent = 'Push to Talk';

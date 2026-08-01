@@ -240,10 +240,36 @@ async function handleCallHistoryDates(req, res) {
     }
 }
 
+/**
+ * GET /api/call-history/latest?date=YYYY-MM-DD
+ * Returns the call log's row content as JSON (no file download) — the same
+ * shape as /api/call-history, but defaults to the most recent day that has
+ * a log file when `date` is omitted/invalid, instead of requiring one.
+ */
+async function handleLatestCallHistory(req, res, parsedUrl) {
+    try {
+        const dateParam = (parsedUrl.query.date || '').toString();
+        let dKey = dateParam;
+
+        if (!callLogger.DATE_KEY_RE.test(dKey)) {
+            const dates = callLogger.getAvailableDates(); // newest first
+            dKey = dates.length > 0 ? dates[0] : callLogger.dateKey(new Date());
+        }
+
+        const calls = await callLogger.getCallHistory(dKey);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, date: dKey, calls }));
+    } catch (err) {
+        console.error('[CALL HISTORY] Failed to load latest call history:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
 const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html']);
 // Callable from outside the project (scripts, other services, webhooks) with
 // no login — deliberately excluded from the session-cookie gate below.
-const PUBLIC_API_PATHS = new Set(['/api/click-to-call']);
+const PUBLIC_API_PATHS = new Set(['/api/click-to-call', '/api/call-history/latest']);
 
 // Create an HTTP server to serve static files for the Web Dashboard & API status
 const server = http.createServer((req, res) => {
@@ -285,6 +311,10 @@ const server = http.createServer((req, res) => {
 
     if (parsedUrl.pathname === '/api/call-history/dates') {
         return handleCallHistoryDates(req, res);
+    }
+
+    if (parsedUrl.pathname === '/api/call-history/latest') {
+        return handleLatestCallHistory(req, res, parsedUrl);
     }
 
     if (parsedUrl.pathname === '/api/call-history') {

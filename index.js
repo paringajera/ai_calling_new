@@ -7,6 +7,7 @@ const url = require('url');
 
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
+const callLogger = require('./logs/callLogger');
 // Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
 const activeCalls = new Map();
 
@@ -24,7 +25,7 @@ async function handleLiveKitConnect(req, res, parsedUrl) {
         const roomName = `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
         const identity = `caller-${Math.random().toString(36).slice(2, 10)}`;
 
-        await startLiveKitBot(roomName);
+        await startLiveKitBot(roomName, callerName);
         const token = await mintToken(identity, roomName, { name: callerName });
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -85,12 +86,46 @@ async function handleUpdatePrompt(req, res) {
     });
 }
 
+async function handleCallHistory(req, res, parsedUrl) {
+    try {
+        const dateParam = (parsedUrl.query.date || '').toString();
+        const dKey = callLogger.DATE_KEY_RE.test(dateParam) ? dateParam : callLogger.dateKey(new Date());
+        const calls = await callLogger.getCallHistory(dKey);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, date: dKey, calls }));
+    } catch (err) {
+        console.error('[CALL HISTORY] Failed to load call history:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+async function handleCallHistoryDates(req, res) {
+    try {
+        const dates = callLogger.getAvailableDates();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, dates }));
+    } catch (err) {
+        console.error('[CALL HISTORY] Failed to list available dates:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
 // Create an HTTP server to serve static files for the Web Dashboard & API status
 const server = http.createServer((req, res) => {
     const parsedUrl = url.parse(req.url, true);
 
     if (parsedUrl.pathname === '/api/livekit/connect') {
         return handleLiveKitConnect(req, res, parsedUrl);
+    }
+
+    if (parsedUrl.pathname === '/api/call-history') {
+        return handleCallHistory(req, res, parsedUrl);
+    }
+
+    if (parsedUrl.pathname === '/api/call-history/dates') {
+        return handleCallHistoryDates(req, res);
     }
 
     if (parsedUrl.pathname === '/api/prompt') {
@@ -222,7 +257,9 @@ wss.on('connection', (ws, req) => {
                         callSid: data.start.callSid,
                         from: data.start.from,
                         to: data.start.to,
-                        direction: data.start.direction
+                        direction: data.start.direction,
+                        startTime: new Date(),
+                        transcript: []
                     };
                     activeCalls.set(currentStreamSid, callDetails);
 
@@ -258,6 +295,11 @@ wss.on('connection', (ws, req) => {
                                 payload: base64Payload,
                                 source: 'bot'
                             });
+                        },
+                        (role, text) => {
+                            // Record each STT/LLM turn for this call's history log
+                            const call = activeCalls.get(currentStreamSid);
+                            if (call) call.transcript.push({ role, text });
                         }
                     );
 
@@ -312,11 +354,7 @@ wss.on('connection', (ws, req) => {
                         aiPipeline = null;
                     }
                     if (currentStreamSid) {
-                        activeCalls.delete(currentStreamSid);
-                        broadcastToDashboards({
-                            type: 'CALL_STOP',
-                            streamSid: currentStreamSid
-                        });
+                        finalizeCall(currentStreamSid);
                     }
                     break;
 
@@ -335,11 +373,7 @@ wss.on('connection', (ws, req) => {
             aiPipeline = null;
         }
         if (currentStreamSid) {
-            activeCalls.delete(currentStreamSid);
-            broadcastToDashboards({
-                type: 'CALL_STOP',
-                streamSid: currentStreamSid
-            });
+            finalizeCall(currentStreamSid);
         }
     });
 
@@ -347,6 +381,31 @@ wss.on('connection', (ws, req) => {
         console.error('Telephony WebSocket error:', error);
     });
 });
+
+// Ends a telephony call: removes it from the active-call registry, tells
+// dashboards it's over, and persists it to the day's call-history workbook.
+// Shared by both the explicit 'stop' event and the socket 'close' handler so
+// a call still gets logged even if the platform drops the socket without
+// ever sending a 'stop' event.
+function finalizeCall(streamSid) {
+    const call = activeCalls.get(streamSid);
+    if (!call) return;
+
+    activeCalls.delete(streamSid);
+    broadcastToDashboards({ type: 'CALL_STOP', streamSid });
+
+    callLogger.appendCallRecord({
+        from: call.from,
+        to: call.to,
+        streamSid: call.streamSid,
+        callSid: call.callSid,
+        startTime: call.startTime,
+        endTime: new Date(),
+        transcript: call.transcript
+    }).catch(err => {
+        console.error(`[CALL LOG] Failed to persist call record for ${streamSid}:`, err.message);
+    });
+}
 
 // Helper function to broadcast messages to all connected Web Dashboard clients
 function broadcastToDashboards(messageObj) {

@@ -22,6 +22,7 @@ const {
 const { AccessToken } = require('livekit-server-sdk');
 const { VoicePipeline } = require('./pipeline');
 const { mulawDecode, mulawEncode } = require('./mulaw');
+const callLogger = require('../logs/callLogger');
 
 const SAMPLE_RATE = 8000; // matches the pipeline's telephony-native rate — no resampling needed
 const NUM_CHANNELS = 1;
@@ -53,9 +54,10 @@ async function mintToken(identity, roomName, opts = {}) {
  * Connect "Dimple" into a LiveKit room as a bot participant and bridge the
  * caller's audio to/from a VoicePipeline instance.
  * @param {string} roomName
+ * @param {string} [callerName]
  * @returns {Promise<{ room: Room, pipeline: VoicePipeline }>}
  */
-async function startLiveKitBot(roomName) {
+async function startLiveKitBot(roomName, callerName = 'Web Caller') {
     const url = process.env.LIVEKIT_URL;
     if (!url) throw new Error('LIVEKIT_URL is not set in .env');
 
@@ -69,14 +71,20 @@ async function startLiveKitBot(roomName) {
     const track = LocalAudioTrack.createAudioTrack('dimple-voice', source);
     await room.localParticipant.publishTrack(track, new TrackPublishOptions({ source: TrackSource.SOURCE_MICROPHONE }));
 
+    const startTime = new Date();
+    const transcript = [];
+
     const pipeline = new VoicePipeline(
-        { callSid: roomName, from: 'web-caller', to: 'dimple-agent', streamSid: roomName },
+        { callSid: roomName, from: callerName, to: 'Dimple (Web Agent)', streamSid: roomName },
         (base64Payload) => {
             const pcm16 = mulawDecode(Buffer.from(base64Payload, 'base64'));
             const frame = new AudioFrame(pcm16, SAMPLE_RATE, NUM_CHANNELS, pcm16.length);
             source.captureFrame(frame).catch(err => {
                 console.error(`[LIVEKIT:${roomName}] captureFrame error:`, err.message);
             });
+        },
+        (role, text) => {
+            transcript.push({ role, text });
         }
     );
 
@@ -118,6 +126,18 @@ async function startLiveKitBot(roomName) {
         pipeline.destroy();
         room.disconnect().catch(() => {});
         console.log(`[LIVEKIT:${roomName}] Bot disconnected, pipeline destroyed`);
+
+        callLogger.appendCallRecord({
+            from: callerName,
+            to: 'Dimple (Web Agent)',
+            streamSid: roomName,
+            callSid: roomName,
+            startTime,
+            endTime: new Date(),
+            transcript
+        }).catch(err => {
+            console.error(`[LIVEKIT:${roomName}] Failed to persist call record:`, err.message);
+        });
     };
 
     room.on(RoomEvent.ParticipantDisconnected, () => {

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Call History — Control Panel</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="brand">
+                <div class="logo-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M9 17V7h4a3 3 0 0 1 0 6H9" />
+                        <path d="M9 12h4" />
+                    </svg>
+                </div>
+                <div>
+                    <h1>Control Panel</h1>
+                    <p class="subtitle">Call History &amp; Conversation Logs</p>
+                </div>
+            </div>
+            <a class="btn btn-secondary" href="index.html">← Back to Live Dashboard</a>
+        </header>
+
+        <!-- Main Content -->
+        <main class="dashboard-grid">
+            <section class="card" style="grid-column: 1 / -1;">
+                <div class="card-header">
+                    <h2>Calling History</h2>
+                    <div class="audio-controls" style="gap: 0.75rem;">
+                        <select id="dateSelect" class="btn btn-secondary" style="cursor: pointer;"></select>
+                        <button id="refreshBtn" class="btn btn-secondary">Refresh</button>
+                    </div>
+                </div>
+
+                <div class="table-scroll">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>Caller (From)</th>
+                                <th>Recipient (To)</th>
+                                <th>Stream SID</th>
+                                <th>Duration</th>
+                                <th>Details</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyTableBody"></tbody>
+                    </table>
+                </div>
+                <p id="emptyState" class="mic-hint" style="text-align: center; padding: 2rem 0; display: none;">
+                    No calls recorded for this date.
+                </p>
+            </section>
+        </main>
+    </div>
+
+    <!-- Call Details Modal -->
+    <div id="detailsModal" class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Call Details</h2>
+                <button id="modalCloseBtn" class="btn btn-secondary btn-sm">Close</button>
+            </div>
+            <div id="detailsModalBody" class="modal-body"></div>
+        </div>
+    </div>
+
+    <script src="control-panel.js"></script>
+</body>
+
+</html>

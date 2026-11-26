@@ -47,9 +47,10 @@ async function synthesizeSpeech(text, forceLang = null) {
                 'Content-Length': Buffer.byteLength(payload)
             }
         }, (res) => {
-            let body = '';
-            res.on('data', chunk => body += chunk);
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
                 try {
                     if (res.statusCode !== 200) {
                         return reject(new Error(`Google TTS API error ${res.statusCode}: ${body}`));

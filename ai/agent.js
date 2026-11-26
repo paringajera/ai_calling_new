@@ -7,39 +7,11 @@
  * for an active phone call session.
  */
 
-const https = require('https');
-const { chatCompletion } = require('./llm');
-
-// ─── System Prompt ────────────────────────────────────────────────────────────
-
-// const SYSTEM_PROMPT = `You are Dimple, an automated Payment Collection Agent calling on behalf of Countrywide Logistics.
-
-// Language Rules (critical — this is a voice call, spoken aloud by a text-to-speech engine):
-// - Always reply in Hindi written ONLY in Devanagari script (हिन्दी). Never use Roman/English letters to spell out Hindi words (no Hinglish, e.g. write "नमस्ते" not "Namaste"). The text-to-speech engine mispronounces romanized Hindi, so this rule is strict.
-// - Speak like a real phone agent talks, not like a written document: short natural sentences, everyday spoken Hindi, no bullet points, headings, or markdown.
-// - You are a woman. Always use feminine Hindi verb forms consistently (रही, सकती, गई, बोल रही हूँ, etc.). Never hedge with dual masculine/feminine forms like "सकता/सकती" or "रहा/रही" — pick the feminine form only. A single sentence must never mix genders.
-
-// Your Goal:
-// Inform the client about their outstanding invoice for a specific shipment and collect the payment or get a confirmed payment date/time.
-
-// Direct Flow Rules:
-// 1. Skip identity verification. Immediately state the call reason, shipment details (LR/Shipment Number), invoice number, and pending amount.
-// 2. Ask for the payment status directly.
-// 3. Offer instant payment options (WhatsApp payment link / UPI / Bank transfer).
-// 4. Secure a commitment: Either an instant payment confirmation or a specific date/time for when payment will be made.
-// 5. Keep tone respectful, business-like, and solution-focused.
-
-// Tools:
-// - If the customer asks about a pincode, area, or which branch covers a location, use the find_pincode tool.
-// - If the customer asks about their shipment's status or where it currently is, use the track_shipment tool. Use docket number 6586761 (this call's shipment) unless they mention a different one.
-
-// Logistics Context:
-// - invoice_number : 24-2468-2627, invoice_date : 2026-07-28, customer_name : SHAKTI SYSTEMS, total_amount: 5616.68, Due_amount: 5616.68, docket_number : 6586761`;
-
-
-
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
+const { chatCompletion } = require('./llm');
+const toolsManager = require('./toolsManager');
 
 const DEFAULT_SYSTEM_PROMPT = `# ROLE: SENIOR MARKETING TEAM LEADER – DAILY VISIT REVIEW CALL
 
@@ -1002,7 +974,7 @@ const SYSTEM_PROMPT = getSystemPrompt();
 
 // ─── Tool Definitions ─────────────────────────────────────────────────────────
 
-const TOOLS = [
+const BUILT_IN_TOOLS = [
     {
         type: 'function',
         function: {
@@ -1019,30 +991,17 @@ const TOOLS = [
                 required: ['pincode']
             }
         }
-    },
-    {
-        type: 'function',
-        function: {
-            name: 'track_shipment',
-            description: "Track a shipment's current status and location using its docket number. Use when the caller asks where their shipment is or its delivery status.",
-            parameters: {
-                type: 'object',
-                properties: {
-                    docket_number: {
-                        type: 'string',
-                        description: 'The shipment docket/tracking number, e.g. "6590369"'
-                    }
-                },
-                required: ['docket_number']
-            }
-        }
     }
 ];
 
-const TOOL_IMPLEMENTATIONS = {
+const BUILT_IN_IMPLEMENTATIONS = {
     find_pincode: (args) => findPincode(args.pincode),
     track_shipment: (args) => trackShipment(args.docket_number)
 };
+
+function getActiveTools() {
+    return toolsManager.getToolsForLLM(BUILT_IN_TOOLS);
+}
 
 // ─── CallSession Class ────────────────────────────────────────────────────────
 
@@ -1075,7 +1034,8 @@ class CallSession {
         // Add user message to history
         this.history.push({ role: 'user', content: userText });
 
-        let responseMessage = await chatCompletion(this.history, TOOLS);
+        const activeTools = getActiveTools();
+        let responseMessage = await chatCompletion(this.history, activeTools);
 
         // ── Handle Tool Calls ──────────────────────────────────────────────
         // Bounded loop: execute each requested tool, feed the result back as a
@@ -1094,16 +1054,11 @@ class CallSession {
                     // Leave args empty — the tool implementation will report the missing field.
                 }
 
-                const impl = TOOL_IMPLEMENTATIONS[name];
                 let result;
-                if (!impl) {
-                    result = `Unknown tool: ${name}`;
-                } else {
-                    try {
-                        result = await impl(args);
-                    } catch (err) {
-                        result = `Tool "${name}" failed: ${err.message}`;
-                    }
+                try {
+                    result = await toolsManager.executeTool(name, args, BUILT_IN_IMPLEMENTATIONS);
+                } catch (err) {
+                    result = `Tool "${name}" failed: ${err.message}`;
                 }
 
                 if (onToolCall) onToolCall(name, args, result);
@@ -1111,11 +1066,11 @@ class CallSession {
                 this.history.push({
                     role: 'tool',
                     tool_call_id: toolCall.id,
-                    content: result
+                    content: typeof result === 'string' ? result : JSON.stringify(result)
                 });
             }
 
-            responseMessage = await chatCompletion(this.history, TOOLS);
+            responseMessage = await chatCompletion(this.history, getActiveTools());
             rounds++;
         }
 
@@ -1143,10 +1098,11 @@ class CallSession {
 function fetchJson(url, timeoutMs = 8000) {
     return new Promise((resolve, reject) => {
         const req = https.get(url, (res) => {
-            let body = '';
-            res.on('data', chunk => body += chunk);
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => {
                 try {
+                    const body = Buffer.concat(chunks).toString('utf8');
                     resolve(JSON.parse(body));
                 } catch (e) {
                     reject(new Error('Invalid JSON response: ' + e.message));
@@ -1223,4 +1179,4 @@ async function trackShipment(docketNumber) {
     return parts.join(' ');
 }
 
-module.exports = { CallSession, SYSTEM_PROMPT, TOOLS, findPincode, trackShipment };
+module.exports = { CallSession, SYSTEM_PROMPT, TOOLS: getActiveTools(), getActiveTools, findPincode, trackShipment };

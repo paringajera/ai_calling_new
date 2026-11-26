@@ -215,6 +215,30 @@
                     <audio id="webCallAudio" autoplay></audio>
                 </section>
 
+                <!-- AI Tools & API Integration Section -->
+                <section class="card tools-section-card" style="grid-column: 1 / -1;">
+                    <div class="card-header">
+                        <div style="display: flex; align-items: center; gap: 0.75rem;">
+                            <h2>🛠️ AI Tools (API Integrations)</h2>
+                            <span class="badge" id="toolsCountBadge">Loading...</span>
+                        </div>
+                        <button id="addToolBtn" class="btn btn-primary btn-sm">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px; margin-right: 4px;">
+                                <line x1="12" y1="5" x2="12" y2="19"></line>
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                            </svg>
+                            Add New Tool
+                        </button>
+                    </div>
+                    <p class="mic-hint" style="margin-bottom: 1.25rem;">
+                        APIs configured here can be called automatically by the AI agent during live calls (e.g. tracking shipments, customer verification, fetching status).
+                    </p>
+
+                    <div id="toolsListContainer" class="tools-grid">
+                        <div style="text-align: center; color: var(--text-secondary); padding: 2rem;">Loading tools...</div>
+                    </div>
+                </section>
+
                 <!-- System Prompt Configuration -->
                 <section class="card prompt-card" style="grid-column: 1 / -1;">
                     <div class="card-header">
@@ -243,6 +267,104 @@
                 </section>
             </div>
         </main>
+    </div>
+
+    <!-- Tool Editor Modal -->
+    <div id="toolModal" class="modal-overlay">
+        <div class="modal-content" style="max-width: 760px; width: 95%;">
+            <div class="modal-header">
+                <h2 id="toolModalTitle">Configure API Tool</h2>
+                <button id="toolModalCloseBtn" class="btn btn-secondary btn-sm">✕ Close</button>
+            </div>
+            <form id="toolForm" style="display: flex; flex-direction: column; gap: 1rem; margin-top: 0.5rem;">
+                <input type="hidden" id="toolId" value="">
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                    <div class="form-group">
+                        <label class="form-label">
+                            Tool Name (LLM Function) <span style="color: #ef4444;">*</span>
+                        </label>
+                        <input type="text" id="toolName" class="form-input" placeholder="e.g. track_shipment" required pattern="^[a-zA-Z0-9_]+$" title="Only letters, numbers, and underscores">
+                        <small class="form-hint">Alphanumeric &amp; underscores only (e.g. <code>track_shipment</code>)</small>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">HTTP Method</label>
+                        <select id="toolMethod" class="form-input">
+                            <option value="POST">POST</option>
+                            <option value="GET">GET</option>
+                            <option value="PUT">PUT</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">
+                        Tool Description (Instructions for AI) <span style="color: #ef4444;">*</span>
+                    </label>
+                    <textarea id="toolDescription" class="form-input" rows="2" placeholder="Tell the AI when to invoke this tool. E.g. 'Track shipment or docket status and location using the docket/LR number given by caller.'" required></textarea>
+                </div>
+
+                <!-- Parameters Section -->
+                <div class="form-group">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                        <label class="form-label" style="margin-bottom: 0;">
+                            Parameters (User Input Extractors)
+                        </label>
+                        <button type="button" id="addParamBtn" class="btn btn-secondary btn-sm" style="font-size: 0.75rem;">+ Add Parameter</button>
+                    </div>
+                    <div id="paramsContainer" style="display: flex; flex-direction: column; gap: 0.5rem;">
+                        <!-- Dynamic parameter rows -->
+                    </div>
+                    <small class="form-hint">AI extracts these parameters from the caller's voice and passes them to the API.</small>
+                </div>
+
+                <!-- API Endpoint -->
+                <div class="form-group">
+                    <label class="form-label">
+                        API Endpoint URL <span style="color: #ef4444;">*</span>
+                    </label>
+                    <input type="url" id="toolUrl" class="form-input" placeholder="https://seplapi.cygnux.in/V1/Operation/GetDynamicListReport?ReportID=276" required>
+                    <small class="form-hint">Use <code>{{param_name}}</code> in URL or Body to dynamically insert values.</small>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Headers (JSON)</label>
+                    <textarea id="toolHeaders" class="form-input monospace" rows="3" placeholder='{\n  "accept": "*/*",\n  "Content-Type": "application/json"\n}'></textarea>
+                </div>
+
+                <div class="form-group" id="bodyGroup">
+                    <label class="form-label">
+                        Request Body (JSON Template with <code>{{placeholders}}</code>)
+                    </label>
+                    <textarea id="toolBody" class="form-input monospace" rows="6" placeholder='{\n  "Filters": [\n    {\n      "FieldName": "DocketNo",\n      "FieldValue": "{{docket_number}}",\n      "FilterType": "="\n    }\n  ]\n}'></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">
+                        Filter Response Fields for AI (Comma-separated)
+                    </label>
+                    <input type="text" id="toolResponseFields" class="form-input monospace" placeholder="DocketNo, Origin, Destination, BookingDate, DocketTrackingStatus">
+                    <small class="form-hint">Only these fields will be sent to the AI (automatically converted to small lowercase letters for natural speech).</small>
+                </div>
+
+                <!-- Live Test Section -->
+                <div class="test-tool-box">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+                        <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-primary);">⚡ Live Test API</span>
+                        <button type="button" id="runTestBtn" class="btn btn-secondary btn-sm">▶ Send Test Request</button>
+                    </div>
+                    <div id="testArgsInputs" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.6rem; margin-bottom: 0.6rem;">
+                        <!-- Test arguments auto-populated -->
+                    </div>
+                    <pre id="testResultBox" style="display: none;" class="test-result-box"></pre>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 0.75rem; align-items: center; margin-top: 0.5rem;">
+                    <button type="button" id="cancelToolBtn" class="btn btn-secondary">Cancel</button>
+                    <button type="submit" id="saveToolBtn" class="btn btn-primary">Save Tool</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <script src="app.js"></script>

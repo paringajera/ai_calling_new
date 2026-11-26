@@ -1,0 +1,29 @@
+[
+  {
+    "id": "tool-track-docket",
+    "name": "track_shipment",
+    "description": "Track a shipment or docket status and location using its docket or LR number. Call this when the caller asks where their shipment/docket is or wants delivery status.",
+    "parameters": [
+      {
+        "name": "docket_number",
+        "type": "string",
+        "description": "The shipment docket or LR tracking number given by caller as continuous digits without spaces or hyphens, e.g. 63770075",
+        "required": true
+      }
+    ],
+    "api": {
+      "method": "POST",
+      "url": "https://seplapi.cygnux.in/V1/Operation/GetDynamicListReport?ReportID=276",
+      "headers": "{\n  \"accept\": \"*/*\",\n  \"Content-Type\": \"application/json\"\n}",
+      "body": "{\n  \"Filters\": [\n    {\n      \"FieldName\": \"DocketNo\",\n      \"FieldValue\": \"{{docket_number}}\",\n      \"FilterType\": \"=\"\n    }\n  ]\n}"
+    },
+    "responseFields": [
+      "DocketNo",
+      "Origin",
+      "Destination",
+      "BookingDate",
+      "DocketTrackingStatus"
+    ],
+    "enabled": true
+  }
+]

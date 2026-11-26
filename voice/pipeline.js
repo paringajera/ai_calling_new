@@ -70,10 +70,12 @@ class VoicePipeline {
         this.session = new CallSession(callInfo.callSid, callInfo.from, callInfo.to, callInfo.extraContext);
 
         // Initialize VAD with speech-end callback
+        // 900ms silence duration gives callers natural pause time to speak numbers
+        // without getting abruptly cut off after 400ms.
         this.vad = new VoiceActivityDetector(
             {
                 silenceThreshold: 200,
-                silenceDurationMs: 400,
+                silenceDurationMs: 500,
                 maxRecordingMs: 30000
             },
             (pcm16Buffer) => this._onSpeechDetected(pcm16Buffer),
@@ -100,17 +102,19 @@ class VoicePipeline {
 
     /**
      * Feed an incoming μ-law audio base64 chunk from the telephony media stream.
-     * While the bot is speaking, chunks are gated through a stricter barge-in
-     * check instead of being dropped outright — that drop was why interrupting
-     * the bot never worked.
+     * Only test for barge-in interruptions when the bot is ACTIVELY speaking audio
+     * out loud. While the bot is preparing speech (LLM/TTS synthesis), line noise
+     * must not kill the in-flight greeting or turn.
      * @param {string} base64Payload
      */
     processAudioChunk(base64Payload) {
-        if (this.isBotSpeaking) {
+        if (this._playbackTimer) {
             this._checkBargeIn(base64Payload);
             return;
         }
-        this.vad.processChunk(base64Payload);
+        if (!this.isBotSpeaking) {
+            this.vad.processChunk(base64Payload);
+        }
     }
 
     /**
@@ -141,13 +145,13 @@ class VoicePipeline {
     }
 
     /**
-     * Clean up when call ends — flush any remaining audio.
+     * Clean up when call ends — reset VAD without triggering ghost speech-end turns.
      */
     destroy() {
         this._turnId++; // discard any in-flight turn so late STT/LLM/TTS results are ignored
         this._clearSilenceWatchdog();
         this._stopPlayback();
-        this.vad.flush();
+        this.vad.reset();
         console.log(`[PIPELINE] Destroyed for call ${this.callInfo.callSid}`);
     }
 
@@ -212,8 +216,11 @@ class VoicePipeline {
             // while STT was in flight — drop this turn rather than act on it.
             if (this._isStale(myTurn)) return;
 
-            if (!userText) {
-                console.log(`[PIPELINE:${this.callInfo.callSid}] STT: Empty/hallucination — skipping`);
+            // Clean special tokens (e.g. <|hi|>, <|en|>) and trim
+            userText = (userText || '').replace(/<\|.*?\|>/g, '').trim();
+
+            if (!userText || userText.length < 2 || /^[^a-zA-Z0-9\u0900-\u097F]+$/.test(userText)) {
+                console.log(`[PIPELINE:${this.callInfo.callSid}] STT: Empty/hallucination/noise — skipping`);
                 this._endTurnIfCurrent(myTurn);
                 return;
             }

@@ -780,6 +780,352 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // ======================================================
+    // AI Tools (API Integrations) Management
+    // ======================================================
+    const toolsListContainer = document.getElementById('toolsListContainer');
+    const toolsCountBadge = document.getElementById('toolsCountBadge');
+    const addToolBtn = document.getElementById('addToolBtn');
+    const toolModal = document.getElementById('toolModal');
+    const toolModalCloseBtn = document.getElementById('toolModalCloseBtn');
+    const cancelToolBtn = document.getElementById('cancelToolBtn');
+    const toolForm = document.getElementById('toolForm');
+    const toolModalTitle = document.getElementById('toolModalTitle');
+    const paramsContainer = document.getElementById('paramsContainer');
+    const addParamBtn = document.getElementById('addParamBtn');
+    const toolMethodSelect = document.getElementById('toolMethod');
+    const bodyGroup = document.getElementById('bodyGroup');
+    const runTestBtn = document.getElementById('runTestBtn');
+    const testArgsInputs = document.getElementById('testArgsInputs');
+    const testResultBox = document.getElementById('testResultBox');
+
+    let currentTools = [];
+
+    // Toggle body input based on method
+    toolMethodSelect.addEventListener('change', () => {
+        const method = toolMethodSelect.value;
+        bodyGroup.style.display = (method === 'GET' || method === 'HEAD') ? 'none' : 'block';
+    });
+
+    async function loadTools() {
+        try {
+            const res = await fetch('/api/tools');
+            if (redirectIfUnauthenticated(res)) return;
+            const data = await res.json();
+            if (data.success) {
+                currentTools = data.tools || [];
+                renderTools(currentTools);
+            }
+        } catch (err) {
+            console.error('Error loading tools:', err);
+            toolsListContainer.innerHTML = `<div style="color: var(--accent-red); padding: 1rem; text-align: center;">Failed to load tools: ${err.message}</div>`;
+        }
+    }
+
+    function renderTools(tools) {
+        const activeCount = tools.filter(t => t.enabled !== false).length;
+        toolsCountBadge.textContent = `${activeCount} Active / ${tools.length} Total`;
+        toolsCountBadge.className = activeCount > 0 ? 'badge badge-outline' : 'badge';
+
+        if (tools.length === 0) {
+            toolsListContainer.innerHTML = `
+                <div style="grid-column: 1 / -1; text-align: center; color: var(--text-secondary); padding: 2.5rem 1rem; border: 1px dashed var(--bg-card-border); border-radius: 12px;">
+                    <p style="font-size: 1rem; margin-bottom: 0.5rem; color: var(--text-primary);">No custom tools configured yet.</p>
+                    <p style="font-size: 0.85rem; margin-bottom: 1rem;">Add an API tool so your AI voice agent can track shipments, verify users, or query databases during live calls.</p>
+                    <button class="btn btn-primary btn-sm" onclick="document.getElementById('addToolBtn').click()">+ Add First Tool</button>
+                </div>
+            `;
+            return;
+        }
+
+        toolsListContainer.innerHTML = tools.map(tool => {
+            const isEnabled = tool.enabled !== false;
+            const method = (tool.api?.method || 'POST').toUpperCase();
+            const paramNames = (tool.parameters || []).map(p => `<code>${p.name}</code>`).join(', ') || 'None';
+
+            return `
+                <div class="tool-card" style="opacity: ${isEnabled ? '1' : '0.6'};">
+                    <div>
+                        <div class="tool-card-header">
+                            <div>
+                                <span class="tool-method-tag ${method}">${method}</span>
+                                <span class="tool-card-title">${escapeHtml(tool.name)}</span>
+                            </div>
+                            <span class="badge ${isEnabled ? 'badge-outline' : ''}" style="font-size: 0.7rem;">
+                                ${isEnabled ? '● Active' : '○ Disabled'}
+                            </span>
+                        </div>
+                        <p class="tool-card-desc" style="margin-top: 0.5rem;">${escapeHtml(tool.description || 'No description.')}</p>
+                    </div>
+
+                    <div>
+                        <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.3rem;">
+                            Params: ${paramNames}
+                        </div>
+                        <div class="tool-card-url" title="${escapeHtml(tool.api?.url || '')}">
+                            ${escapeHtml(tool.api?.url || '')}
+                        </div>
+
+                        <div class="tool-card-actions">
+                            <button class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.5rem;" onclick="window.toggleTool('${tool.id}')">
+                                ${isEnabled ? 'Disable' : 'Enable'}
+                            </button>
+                            <button class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.5rem;" onclick="window.editTool('${tool.id}')">
+                                ✏️ Edit
+                            </button>
+                            <button class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.5rem; color: var(--accent-red);" onclick="window.deleteToolConfirm('${tool.id}')">
+                                🗑️ Delete
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function addParamRow(param = null) {
+        const row = document.createElement('div');
+        row.className = 'param-row';
+        row.innerHTML = `
+            <input type="text" class="form-input param-name" placeholder="Name (e.g. docket_no)" value="${escapeHtml(param?.name || '')}" required style="font-family: monospace; font-size: 0.8rem; padding: 0.4rem 0.6rem;">
+            <select class="form-input param-type" style="font-size: 0.8rem; padding: 0.4rem 0.5rem;">
+                <option value="string" ${param?.type === 'string' ? 'selected' : ''}>string</option>
+                <option value="number" ${param?.type === 'number' ? 'selected' : ''}>number</option>
+                <option value="boolean" ${param?.type === 'boolean' ? 'selected' : ''}>boolean</option>
+            </select>
+            <input type="text" class="form-input param-desc" placeholder="Speech instruction for AI (e.g. 8-digit docket number)" value="${escapeHtml(param?.description || '')}" style="font-size: 0.8rem; padding: 0.4rem 0.6rem;">
+            <label style="font-size: 0.75rem; color: var(--text-secondary); display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                <input type="checkbox" class="param-req" ${param?.required !== false ? 'checked' : ''}> Req
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.25rem 0.45rem; color: var(--accent-red);" onclick="this.closest('.param-row').remove(); window.updateTestArgsInputs();">✕</button>
+        `;
+
+        row.querySelector('.param-name').addEventListener('input', () => updateTestArgsInputs());
+        paramsContainer.appendChild(row);
+        updateTestArgsInputs();
+    }
+
+    function updateTestArgsInputs() {
+        const rows = paramsContainer.querySelectorAll('.param-row');
+        testArgsInputs.innerHTML = '';
+
+        if (rows.length === 0) {
+            testArgsInputs.innerHTML = `<span style="font-size: 0.8rem; color: var(--text-secondary);">No parameters defined for this tool.</span>`;
+            return;
+        }
+
+        rows.forEach(row => {
+            const name = row.querySelector('.param-name').value.trim();
+            if (!name) return;
+
+            const div = document.createElement('div');
+            div.innerHTML = `
+                <label style="display: block; font-size: 0.72rem; color: var(--text-secondary); margin-bottom: 2px;">
+                    <code>${escapeHtml(name)}</code> test value:
+                </label>
+                <input type="text" class="form-input test-arg-val" data-name="${escapeHtml(name)}" placeholder="e.g. 63656918" style="font-size: 0.8rem; padding: 0.35rem 0.5rem;">
+            `;
+            testArgsInputs.appendChild(div);
+        });
+    }
+
+    window.updateTestArgsInputs = updateTestArgsInputs;
+
+    function openToolModal(tool = null) {
+        document.getElementById('toolId').value = tool?.id || '';
+        document.getElementById('toolName').value = tool?.name || '';
+        document.getElementById('toolMethod').value = tool?.api?.method || 'POST';
+        document.getElementById('toolDescription').value = tool?.description || '';
+        document.getElementById('toolUrl').value = tool?.api?.url || '';
+        document.getElementById('toolHeaders').value = tool?.api?.headers || '{\n  "accept": "*/*",\n  "Content-Type": "application/json"\n}';
+        document.getElementById('toolBody').value = tool?.api?.body || '';
+
+        const respFields = Array.isArray(tool?.responseFields)
+            ? tool.responseFields.join(', ')
+            : (tool?.responseFields || 'DocketNo, Origin, Destination, BookingDate, DocketTrackingStatus');
+        document.getElementById('toolResponseFields').value = respFields;
+
+        toolModalTitle.textContent = tool ? `Edit Tool: ${tool.name}` : 'Add New API Tool';
+        testResultBox.style.display = 'none';
+        testResultBox.textContent = '';
+
+        paramsContainer.innerHTML = '';
+        if (tool?.parameters && tool.parameters.length > 0) {
+            tool.parameters.forEach(p => addParamRow(p));
+        } else {
+            // Default 1 parameter row
+            addParamRow({ name: 'docket_number', type: 'string', description: 'The shipment docket / LR number mentioned by caller', required: true });
+        }
+
+        toolMethodSelect.dispatchEvent(new Event('change'));
+        toolModal.classList.add('open');
+    }
+
+    function closeToolModal() {
+        toolModal.classList.remove('open');
+    }
+
+    addToolBtn.addEventListener('click', () => openToolModal());
+    toolModalCloseBtn.addEventListener('click', closeToolModal);
+    cancelToolBtn.addEventListener('click', closeToolModal);
+    addParamBtn.addEventListener('click', () => addParamRow());
+
+    // Test tool API
+    runTestBtn.addEventListener('click', async () => {
+        const testArgs = {};
+        document.querySelectorAll('.test-arg-val').forEach(inp => {
+            testArgs[inp.dataset.name] = inp.value.trim();
+        });
+
+        const toolDef = {
+            name: document.getElementById('toolName').value.trim() || 'test_tool',
+            responseFields: document.getElementById('toolResponseFields').value.split(',').map(s => s.trim()).filter(Boolean),
+            api: {
+                method: document.getElementById('toolMethod').value,
+                url: document.getElementById('toolUrl').value.trim(),
+                headers: document.getElementById('toolHeaders').value.trim(),
+                body: document.getElementById('toolBody').value.trim()
+            }
+        };
+
+        if (!toolDef.api.url) {
+            alert('Please enter an API URL to test.');
+            return;
+        }
+
+        runTestBtn.disabled = true;
+        runTestBtn.textContent = '⏳ Calling API...';
+        testResultBox.style.display = 'block';
+        testResultBox.textContent = 'Sending request to: ' + toolDef.api.url + '...';
+
+        try {
+            const res = await fetch('/api/tools/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tool: toolDef, testArgs })
+            });
+
+            const result = await res.json();
+            testResultBox.textContent = JSON.stringify(result, null, 2);
+            if (result.success) {
+                testResultBox.style.borderColor = '#10b981';
+            } else {
+                testResultBox.style.borderColor = '#ef4444';
+            }
+        } catch (err) {
+            testResultBox.textContent = 'Error testing API: ' + err.message;
+            testResultBox.style.borderColor = '#ef4444';
+        } finally {
+            runTestBtn.disabled = false;
+            runTestBtn.textContent = '▶ Send Test Request';
+        }
+    });
+
+    // Save tool
+    toolForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const parameters = [];
+        paramsContainer.querySelectorAll('.param-row').forEach(row => {
+            const name = row.querySelector('.param-name').value.trim();
+            if (name) {
+                parameters.push({
+                    name,
+                    type: row.querySelector('.param-type').value,
+                    description: row.querySelector('.param-desc').value.trim(),
+                    required: row.querySelector('.param-req').checked
+                });
+            }
+        });
+
+        const tool = {
+            id: document.getElementById('toolId').value.trim() || undefined,
+            name: document.getElementById('toolName').value.trim(),
+            description: document.getElementById('toolDescription').value.trim(),
+            parameters,
+            responseFields: document.getElementById('toolResponseFields').value.split(',').map(s => s.trim()).filter(Boolean),
+            api: {
+                method: document.getElementById('toolMethod').value,
+                url: document.getElementById('toolUrl').value.trim(),
+                headers: document.getElementById('toolHeaders').value.trim(),
+                body: document.getElementById('toolBody').value.trim()
+            },
+            enabled: true
+        };
+
+        try {
+            const res = await fetch('/api/tools', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(tool)
+            });
+
+            const data = await res.json();
+            if (data.success) {
+                closeToolModal();
+                await loadTools();
+            } else {
+                alert('Failed to save tool: ' + data.error);
+            }
+        } catch (err) {
+            console.error('Error saving tool:', err);
+            alert('Network error saving tool.');
+        }
+    });
+
+    window.editTool = function (id) {
+        const tool = currentTools.find(t => t.id === id);
+        if (tool) openToolModal(tool);
+    };
+
+    window.toggleTool = async function (id) {
+        const tool = currentTools.find(t => t.id === id);
+        if (!tool) return;
+        tool.enabled = tool.enabled === false ? true : false;
+        try {
+            await fetch('/api/tools', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(tool)
+            });
+            await loadTools();
+        } catch (err) {
+            console.error('Error toggling tool:', err);
+        }
+    };
+
+    window.deleteToolConfirm = async function (id) {
+        const tool = currentTools.find(t => t.id === id);
+        if (!tool) return;
+        if (!confirm(`Are you sure you want to delete the tool "${tool.name}"?`)) return;
+
+        try {
+            const res = await fetch(`/api/tools?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (data.success) {
+                await loadTools();
+            } else {
+                alert('Failed to delete tool: ' + data.error);
+            }
+        } catch (err) {
+            console.error('Error deleting tool:', err);
+            alert('Network error deleting tool.');
+        }
+    };
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    // Load tools on startup
+    loadTools();
+
     // Logout
     document.getElementById('logoutBtn').addEventListener('click', async () => {
         try {

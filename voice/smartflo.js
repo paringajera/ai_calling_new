@@ -20,9 +20,13 @@ const SMARTFLO_PATH = '/v1/click_to_call_support';
 function clickToCall({ customerNumber, callTimeout = 120, customerRingTimeout = 30, customIdentifier }) {
     const apiKey = process.env.SMARTFLO_API_KEY;
     const callerId = process.env.SMARTFLO_CALLER_ID;
+    const token = (process.env.SMARTFLO_TOKEN || process.env.SMARTFLO_API_TOKEN || '').trim();
+
     if (!apiKey) throw new Error('SMARTFLO_API_KEY is not set in .env');
     if (!callerId) throw new Error('SMARTFLO_CALLER_ID is not set in .env');
     if (!customerNumber) throw new Error('customerNumber is required');
+
+    const authToken = token || apiKey; // fallback to apiKey if token not separated
 
     const payload = JSON.stringify({
         api_key: apiKey,
@@ -34,20 +38,27 @@ function clickToCall({ customerNumber, callTimeout = 120, customerRingTimeout = 
         custom_identifier: customIdentifier || `call-${Date.now().toString(36)}`
     });
 
+    const headers = {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(payload)
+    };
+
+    if (authToken) {
+        headers['Authorization'] = authToken.startsWith('Bearer ') ? authToken : `Bearer ${authToken}`;
+    }
+
     return new Promise((resolve, reject) => {
         const req = https.request({
             hostname: SMARTFLO_HOST,
             path: SMARTFLO_PATH,
             method: 'POST',
-            headers: {
-                'accept': 'application/json',
-                'content-type': 'application/json',
-                'content-length': Buffer.byteLength(payload)
-            }
+            headers
         }, (res) => {
-            let body = '';
-            res.on('data', chunk => { body += chunk; });
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
                 let data;
                 try {
                     data = JSON.parse(body);

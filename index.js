@@ -11,6 +11,7 @@ const { clickToCall } = require('./voice/smartflo');
 const pendingCallContext = require('./voice/pendingCallContext');
 const callLogger = require('./logs/callLogger');
 const auth = require('./auth/session');
+const toolsManager = require('./ai/toolsManager');
 // Map of active telephony call sessions: streamSid -> { ws, callSid, from, to, direction }
 const activeCalls = new Map();
 
@@ -108,12 +109,11 @@ async function handleGetPrompt(req, res) {
 }
 
 async function handleUpdatePrompt(req, res) {
-    let body = '';
-    req.on('data', chunk => {
-        body += chunk.toString();
-    });
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
         try {
+            const body = Buffer.concat(chunks).toString('utf8');
             const data = JSON.parse(body);
             if (data.prompt === undefined) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -131,6 +131,75 @@ async function handleUpdatePrompt(req, res) {
             res.end(JSON.stringify({ success: true }));
         } catch (err) {
             console.error('[PROMPT] Failed to update prompt:', err.message);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
+function handleGetTools(req, res) {
+    try {
+        const tools = toolsManager.loadTools();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, tools }));
+    } catch (err) {
+        console.error('[TOOLS] Failed to get tools:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+function handleSaveTool(req, res) {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+        try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const data = JSON.parse(body || '{}');
+            const saved = toolsManager.addOrUpdateTool(data);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, tool: saved }));
+        } catch (err) {
+            console.error('[TOOLS] Failed to save tool:', err.message);
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
+function handleDeleteTool(req, res, parsedUrl) {
+    try {
+        const id = (parsedUrl.query.id || '').toString().trim();
+        if (!id) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, error: 'id parameter is required' }));
+        }
+        const deleted = toolsManager.deleteTool(id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: deleted }));
+    } catch (err) {
+        console.error('[TOOLS] Failed to delete tool:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+function handleTestTool(req, res) {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', async () => {
+        try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const { tool, testArgs } = JSON.parse(body || '{}');
+            if (!tool) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, error: 'tool object is required' }));
+            }
+            const result = await toolsManager.testTool(tool, testArgs || {});
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result));
+        } catch (err) {
+            console.error('[TOOLS] Failed to test tool:', err.message);
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, error: err.message }));
         }
@@ -179,11 +248,10 @@ async function handleCallHistorySummary(req, res, parsedUrl) {
 }
 
 function handleLogin(req, res) {
-    let body = '';
-    req.on('data', chunk => {
-        body += chunk.toString();
-    });
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
         const ip = req.socket.remoteAddress || 'unknown';
 
         if (auth.isLockedOut(ip)) {
@@ -327,6 +395,20 @@ const server = http.createServer((req, res) => {
         } else if (req.method === 'POST') {
             return handleUpdatePrompt(req, res);
         }
+    }
+
+    if (parsedUrl.pathname === '/api/tools') {
+        if (req.method === 'GET') {
+            return handleGetTools(req, res);
+        } else if (req.method === 'POST') {
+            return handleSaveTool(req, res);
+        } else if (req.method === 'DELETE') {
+            return handleDeleteTool(req, res, parsedUrl);
+        }
+    }
+
+    if (parsedUrl.pathname === '/api/tools/test' && req.method === 'POST') {
+        return handleTestTool(req, res);
     }
 
     let filePath = path.join(__dirname, 'public', parsedUrl.pathname === '/' ? 'index.html' : parsedUrl.pathname);

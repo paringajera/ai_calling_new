@@ -35,6 +35,7 @@ function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
     form.append('model', GROQ_STT_MODEL);
     form.append('language', language);
     form.append('response_format', 'json');
+    form.append('prompt', 'Docket number, shipment number, 63770075, 63656918, 90084429, LR tracking, continuous digits.');
 
     return new Promise((resolve, reject) => {
         const req = https.request({
@@ -43,9 +44,10 @@ function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
             method: 'POST',
             headers: { ...form.getHeaders(), 'Authorization': `Bearer ${apiKey}` }
         }, (res) => {
-            let body = '';
-            res.on('data', chunk => body += chunk);
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
                 try {
                     if (res.statusCode !== 200) {
                         return reject(new Error(`Groq STT API error ${res.statusCode}: ${body}`));
@@ -124,9 +126,10 @@ function chatCompletion(messages, tools = [], modelName = GROQ_LLM_MODEL) {
                 'Authorization': `Bearer ${apiKey}`
             }
         }, (res) => {
-            let body = '';
-            res.on('data', chunk => body += chunk);
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
                 try {
                     if (res.statusCode !== 200) {
                         // Self-heal Groq's own "tool_use_failed" validation error: the

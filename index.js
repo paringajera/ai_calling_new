@@ -7,8 +7,11 @@ const url = require('url');
 
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
-const { clickToCall } = require('./voice/smartflo');
+const { clickToCall, hangupCall } = require('./voice/smartflo');
+const { fetchCallerDetails, testCallerLookup } = require('./voice/userDetails');
 const pendingCallContext = require('./voice/pendingCallContext');
+const pendingBridge = require('./voice/pendingBridge');
+const appConfig = require('./config/appConfig');
 const callLogger = require('./logs/callLogger');
 const auth = require('./auth/session');
 const toolsManager = require('./ai/toolsManager');
@@ -206,6 +209,83 @@ function handleTestTool(req, res) {
     });
 }
 
+function handleGetConfig(req, res) {
+    try {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, config: appConfig.getPublicConfig() }));
+    } catch (err) {
+        console.error('[CONFIG] Failed to read config:', err.message);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+    }
+}
+
+function handleUpdateConfig(req, res) {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+        try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const data = JSON.parse(body || '{}');
+            const saved = appConfig.saveConfig(data);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, config: saved }));
+        } catch (err) {
+            console.error('[CONFIG] Failed to save config:', err.message);
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
+function handleTestCallerLookup(req, res) {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', async () => {
+        try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const { mobileNumber, callerLookup } = JSON.parse(body || '{}');
+            if (!mobileNumber) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, error: 'mobileNumber is required' }));
+            }
+            const result = await testCallerLookup(mobileNumber, callerLookup || null);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result));
+        } catch (err) {
+            console.error('[CONFIG] Caller lookup test failed:', err.message);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
+function handleTestClickToCall(req, res) {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', async () => {
+        try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const { customerNumber, callTimeout } = JSON.parse(body || '{}');
+            const cleanNum = String(customerNumber || '').replace(/[^\d]/g, '');
+            if (!/^\d{7,15}$/.test(cleanNum)) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ success: false, error: 'Valid phone number (7-15 digits with country code) is required' }));
+            }
+            const result = await clickToCall({
+                customerNumber: cleanNum,
+                callTimeout: Number(callTimeout) || 120
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: true, result }));
+        } catch (err) {
+            console.error('[CONFIG] Test click-to-call failed:', err.message);
+            res.writeHead(502, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: err.message }));
+        }
+    });
+}
+
 async function handleCallHistory(req, res, parsedUrl) {
     try {
         const dateParam = (parsedUrl.query.date || '').toString();
@@ -334,7 +414,7 @@ async function handleLatestCallHistory(req, res, parsedUrl) {
     }
 }
 
-const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html']);
+const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html', '/configuration.html']);
 // Callable from outside the project (scripts, other services, webhooks) with
 // no login — deliberately excluded from the session-cookie gate below.
 const PUBLIC_API_PATHS = new Set(['/api/click-to-call', '/api/call-history/latest']);
@@ -409,6 +489,22 @@ const server = http.createServer((req, res) => {
 
     if (parsedUrl.pathname === '/api/tools/test' && req.method === 'POST') {
         return handleTestTool(req, res);
+    }
+
+    if (parsedUrl.pathname === '/api/config') {
+        if (req.method === 'GET') {
+            return handleGetConfig(req, res);
+        } else if (req.method === 'POST') {
+            return handleUpdateConfig(req, res);
+        }
+    }
+
+    if (parsedUrl.pathname === '/api/config/test-caller-lookup' && req.method === 'POST') {
+        return handleTestCallerLookup(req, res);
+    }
+
+    if (parsedUrl.pathname === '/api/config/test-click-to-call' && req.method === 'POST') {
+        return handleTestClickToCall(req, res);
     }
 
     let filePath = path.join(__dirname, 'public', parsedUrl.pathname === '/' ? 'index.html' : parsedUrl.pathname);
@@ -526,9 +622,9 @@ wss.on('connection', (ws, req) => {
     console.log('\n--- NEW TELEPHONY CLIENT CONNECTED ---');
 
     let currentStreamSid = null;
-    let aiPipeline = null;
+    let isStreamClosed = false;
 
-    ws.on('message', (message) => {
+    ws.on('message', async (message) => {
         try {
             const data = JSON.parse(message);
 
@@ -537,7 +633,7 @@ wss.on('connection', (ws, req) => {
                     console.log('[EVENT] Handshake received: Connected event acknowledged.');
                     break;
 
-                case 'start':
+                case 'start': {
                     currentStreamSid = data.streamSid;
                     const callDetails = {
                         ws: ws,
@@ -547,7 +643,12 @@ wss.on('connection', (ws, req) => {
                         to: data.start.to,
                         direction: data.start.direction,
                         startTime: new Date(),
-                        transcript: []
+                        transcript: [],
+                        aiPipeline: null,
+                        bridgedTo: null,
+                        isBridgeLeg: false,
+                        pendingCsRefId: null,
+                        bridgeTimeoutTimer: null
                     };
                     activeCalls.set(currentStreamSid, callDetails);
 
@@ -555,6 +656,47 @@ wss.on('connection', (ws, req) => {
                     console.log(`        Call SID : ${data.start.callSid}`);
                     console.log(`        From     : ${data.start.from}`);
                     console.log(`        To       : ${data.start.to}`);
+
+                    // Check if this stream is an outbound CS leg spawned to bridge
+                    // with a waiting customer call.
+                    const bridgeEntry = pendingBridge.take(data.start.to, currentStreamSid)
+                        || pendingBridge.take(data.start.from, currentStreamSid);
+                    if (bridgeEntry) {
+                        const customerCall = activeCalls.get(bridgeEntry.customerStreamSid);
+                        if (customerCall && customerCall.ws.readyState === WebSocket.OPEN && !customerCall.bridgedTo) {
+                            if (customerCall.bridgeTimeoutTimer) {
+                                clearTimeout(customerCall.bridgeTimeoutTimer);
+                                customerCall.bridgeTimeoutTimer = null;
+                            }
+                            customerCall.pendingCsRefId = null;
+
+                            if (customerCall.aiPipeline) {
+                                customerCall.aiPipeline.destroy();
+                                customerCall.aiPipeline = null;
+                            }
+
+                            callDetails.isBridgeLeg = true;
+                            callDetails.bridgedTo = customerCall.streamSid;
+                            customerCall.bridgedTo = currentStreamSid;
+
+                            console.log(`[BRIDGE] Connected CS stream ${currentStreamSid} (${bridgeEntry.destination}) <-> Customer stream ${customerCall.streamSid}. AI stopped.`);
+                            customerCall.transcript.push({ role: 'system', text: `Bridged with CS (${bridgeEntry.destination})` });
+                            callDetails.transcript.push({ role: 'system', text: `CS leg bridged to customer (${customerCall.from})` });
+
+                            broadcastToDashboards({
+                                type: 'CALL_START',
+                                call: {
+                                    streamSid: currentStreamSid,
+                                    callSid: data.start.callSid,
+                                    from: data.start.from,
+                                    to: data.start.to,
+                                    direction: data.start.direction
+                                }
+                            });
+                            break;
+                        }
+                        console.warn(`[BRIDGE] Pending customer stream ${bridgeEntry.customerStreamSid} is no longer open; proceeding normally`);
+                    }
 
                     // A click-to-call trigger for this number may have left
                     // extra context waiting — try both legs since which side
@@ -564,9 +706,79 @@ wss.on('connection', (ws, req) => {
                         console.log(`[EVENT] Applying click-to-call context to this call's system prompt`);
                     }
 
+                    // Fetch caller profile & CS transfer number for THIS call only
+                    const callerNumber = pickCallerNumber(data.start);
+                    const callerDetails = await fetchCallerDetails(callerNumber);
+                    if (isStreamClosed) {
+                        console.log(`[EVENT] Stream ${currentStreamSid} closed before pipeline could start`);
+                        return;
+                    }
+
                     // Initialize AI Pipeline
-                    aiPipeline = new VoicePipeline(
-                        { callSid: data.start.callSid, from: data.start.from, to: data.start.to, streamSid: currentStreamSid, extraContext },
+                    const pipeline = new VoicePipeline(
+                        {
+                            callSid: data.start.callSid,
+                            from: data.start.from,
+                            to: data.start.to,
+                            streamSid: currentStreamSid,
+                            extraContext,
+                            callerDetails,
+                            onTransferCall: async (destination) => {
+                                const { csBridge } = appConfig.getConfig();
+                                const cleanDest = String(destination || '').replace(/[^\d]/g, '');
+                                if (!cleanDest) {
+                                    throw new Error('Invalid CS destination number');
+                                }
+
+                                pendingBridge.add({
+                                    destination: cleanDest,
+                                    customerStreamSid: currentStreamSid,
+                                    customerCallSid: data.start.callSid
+                                });
+
+                                let c2cResult;
+                                try {
+                                    c2cResult = await clickToCall({
+                                        customerNumber: cleanDest,
+                                        callTimeout: csBridge.callTimeoutSec || 300,
+                                        customerRingTimeout: csBridge.ringTimeoutSec || 35,
+                                        customIdentifier: `cs-bridge-${currentStreamSid}`
+                                    });
+                                } catch (err) {
+                                    pendingBridge.removeByCustomerStream(currentStreamSid);
+                                    throw err;
+                                }
+
+                                const activeCustomer = activeCalls.get(currentStreamSid);
+                                if (!activeCustomer) {
+                                    pendingBridge.removeByCustomerStream(currentStreamSid);
+                                    return;
+                                }
+
+                                activeCustomer.pendingCsRefId = (c2cResult && c2cResult.ref_id) ? c2cResult.ref_id : null;
+                                console.log(`[BRIDGE] Dialed CS ${cleanDest} for stream ${currentStreamSid} (ref_id=${activeCustomer.pendingCsRefId || 'n/a'})`);
+
+                                const waitMs = csBridge.waitTimeoutMs || 45000;
+                                activeCustomer.bridgeTimeoutTimer = setTimeout(() => {
+                                    activeCustomer.bridgeTimeoutTimer = null;
+                                    if (activeCustomer.bridgedTo) return;
+
+                                    pendingBridge.removeByCustomerStream(currentStreamSid);
+                                    const refId = activeCustomer.pendingCsRefId;
+                                    activeCustomer.pendingCsRefId = null;
+                                    if (refId) {
+                                        hangupCall({ refId }).catch(err => {
+                                            console.warn(`[BRIDGE] Timeout hangup failed for ref_id=${refId}:`, err.message);
+                                        });
+                                    }
+                                    if (activeCustomer.aiPipeline) {
+                                        activeCustomer.aiPipeline.resumeFromBridgeFailure('CS did not answer within timeout').catch(err => {
+                                            console.error(`[BRIDGE] Failed to resume AI after timeout:`, err.message);
+                                        });
+                                    }
+                                }, waitMs);
+                            }
+                        },
                         (base64Payload, onSent) => {
                             // Send audio back to the telephony client
                             if (ws.readyState === WebSocket.OPEN) {
@@ -599,8 +811,10 @@ wss.on('connection', (ws, req) => {
                         }
                     );
 
+                    callDetails.aiPipeline = pipeline;
+
                     // Speak the opening line immediately instead of waiting for the caller
-                    aiPipeline.start().catch(err => {
+                    pipeline.start().catch(err => {
                         console.error(`[PIPELINE] Greeting failed for ${currentStreamSid}:`, err.message);
                     });
 
@@ -616,13 +830,37 @@ wss.on('connection', (ws, req) => {
                         }
                     });
                     break;
+                }
 
-                case 'media':
+                case 'media': {
                     const audioPayload = data.media.payload;
+                    const currentCall = currentStreamSid ? activeCalls.get(currentStreamSid) : null;
+
+                    if (currentCall && currentCall.bridgedTo) {
+                        // Direct raw μ-law audio bridge between customer & CS legs
+                        const peerCall = activeCalls.get(currentCall.bridgedTo);
+                        if (peerCall && peerCall.ws.readyState === WebSocket.OPEN) {
+                            peerCall.ws.send(JSON.stringify({
+                                event: 'media',
+                                streamSid: peerCall.streamSid,
+                                media: {
+                                    payload: audioPayload
+                                }
+                            }));
+                        }
+
+                        broadcastToDashboards({
+                            type: 'CALL_AUDIO',
+                            streamSid: currentStreamSid,
+                            payload: audioPayload,
+                            source: currentCall.isBridgeLeg ? 'bot' : 'caller'
+                        });
+                        break;
+                    }
 
                     // Feed audio to AI Pipeline
-                    if (aiPipeline) {
-                        aiPipeline.processAudioChunk(audioPayload);
+                    if (currentCall && currentCall.aiPipeline) {
+                        currentCall.aiPipeline.processAudioChunk(audioPayload);
                     }
 
                     // Relay incoming live audio chunk to all connected browser dashboards
@@ -635,6 +873,7 @@ wss.on('connection', (ws, req) => {
                         });
                     }
                     break;
+                }
 
                 case 'dtmf':
                     console.log(`[EVENT] DTMF digit pressed by user: ${data.dtmf.digit}`);
@@ -645,11 +884,8 @@ wss.on('connection', (ws, req) => {
                     break;
 
                 case 'stop':
+                    isStreamClosed = true;
                     console.log(`[EVENT] Stream stopped: ${data.streamSid}. Reason: ${data.stop?.reason}`);
-                    if (aiPipeline) {
-                        aiPipeline.destroy();
-                        aiPipeline = null;
-                    }
                     if (currentStreamSid) {
                         finalizeCall(currentStreamSid);
                     }
@@ -664,11 +900,8 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
+        isStreamClosed = true;
         console.log('--- TELEPHONY CLIENT DISCONNECTED ---\n');
-        if (aiPipeline) {
-            aiPipeline.destroy();
-            aiPipeline = null;
-        }
         if (currentStreamSid) {
             finalizeCall(currentStreamSid);
         }
@@ -678,6 +911,20 @@ wss.on('connection', (ws, req) => {
         console.error('Telephony WebSocket error:', error);
     });
 });
+
+// Helper to pick the customer's phone number from the telephony start payload.
+// Incoming calls carry the caller in `from`; outbound click-to-call legs may
+// put our own SMARTFLO_CALLER_ID in `from`, in which case `to` is the caller.
+function pickCallerNumber(startInfo = {}) {
+    const ownCallerIdTail = String(process.env.SMARTFLO_CALLER_ID || '').replace(/\D/g, '').slice(-10);
+    const fromDigits = String(startInfo.from || '').replace(/\D/g, '');
+    const toDigits = String(startInfo.to || '').replace(/\D/g, '');
+
+    if (ownCallerIdTail && fromDigits.endsWith(ownCallerIdTail) && toDigits && !toDigits.endsWith(ownCallerIdTail)) {
+        return startInfo.to;
+    }
+    return startInfo.from || startInfo.to || '';
+}
 
 // Ends a telephony call: removes it from the active-call registry, tells
 // dashboards it's over, and persists it to the day's call-history workbook.
@@ -689,6 +936,48 @@ function finalizeCall(streamSid) {
     if (!call) return;
 
     activeCalls.delete(streamSid);
+
+    if (call.bridgeTimeoutTimer) {
+        clearTimeout(call.bridgeTimeoutTimer);
+        call.bridgeTimeoutTimer = null;
+    }
+
+    pendingBridge.removeByCustomerStream(streamSid);
+
+    if (call.aiPipeline) {
+        call.aiPipeline.destroy();
+        call.aiPipeline = null;
+    }
+
+    if (call.pendingCsRefId && !call.bridgedTo) {
+        const refId = call.pendingCsRefId;
+        call.pendingCsRefId = null;
+        hangupCall({ refId }).catch(err => {
+            console.warn(`[BRIDGE] Failed to cancel pending CS call ref_id=${refId}:`, err.message);
+        });
+    }
+
+    if (call.bridgedTo) {
+        const peerStreamSid = call.bridgedTo;
+        call.bridgedTo = null;
+        const peer = activeCalls.get(peerStreamSid);
+        if (peer) {
+            peer.bridgedTo = null;
+            peer.transcript.push({ role: 'system', text: 'Bridged peer disconnected; ending call.' });
+            console.log(`[BRIDGE] Peer ${streamSid} disconnected — ending ${peerStreamSid}`);
+
+            const { csBridge } = appConfig.getConfig();
+            if (csBridge.autoHangupPeer !== false && peer.callSid) {
+                hangupCall({ callId: peer.callSid }).catch(err => {
+                    console.warn(`[BRIDGE] Failed to hang up peer call_id=${peer.callSid}:`, err.message);
+                });
+            }
+            if (peer.ws && peer.ws.readyState === WebSocket.OPEN) {
+                peer.ws.close();
+            }
+        }
+    }
+
     broadcastToDashboards({ type: 'CALL_STOP', streamSid });
 
     callLogger.appendCallRecord({

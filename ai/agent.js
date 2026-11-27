@@ -12,6 +12,7 @@ const path = require('path');
 const https = require('https');
 const { chatCompletion } = require('./llm');
 const toolsManager = require('./toolsManager');
+const appConfig = require('../config/appConfig');
 
 const DEFAULT_SYSTEM_PROMPT = `# ROLE: SENIOR MARKETING TEAM LEADER – DAILY VISIT REVIEW CALL
 
@@ -952,8 +953,10 @@ CRITICAL RULES
  * @param {string} [extraContext] - Optional per-call data (e.g. from a
  *   click-to-call trigger) appended after the base prompt. Skipped entirely
  *   when null/empty so calls without it behave exactly as before.
+ * @param {Object|null} [callerDetails] - Per-call profile fetched on call start
+ *   ({ mobileNumber, name, number }). Kept strictly isolated to this single call.
  */
-function getSystemPrompt(extraContext) {
+function getSystemPrompt(extraContext, callerDetails = null) {
     let base = DEFAULT_SYSTEM_PROMPT;
     try {
         const filePath = path.join(__dirname, '../prompt/system_prompt.txt');
@@ -964,10 +967,30 @@ function getSystemPrompt(extraContext) {
         console.error('Error reading system prompt from file, using default:', err);
     }
 
+    const sections = [base];
+
     if (extraContext && extraContext.trim()) {
-        return `${base}\n\n# CALL-SPECIFIC DATA\nThe following was provided specifically for this call — use it as context:\n${extraContext.trim()}`;
+        sections.push(`# CALL-SPECIFIC DATA\nThe following was provided specifically for this call — use it as context:\n${extraContext.trim()}`);
     }
-    return base;
+
+    const { csBridge } = appConfig.getConfig();
+    const apiSupportNumber = callerDetails && callerDetails.number ? String(callerDetails.number).trim() : '';
+    const effectiveSupportNumber = apiSupportNumber
+        || (csBridge.useFallbackIfMissing && csBridge.fallbackNumber ? String(csBridge.fallbackNumber).trim() : '');
+
+    if ((callerDetails && (callerDetails.name || callerDetails.number)) || (csBridge.enabled && effectiveSupportNumber)) {
+        const lines = [
+            '# CALLER PROFILE & SUPPORT TRANSFER (THIS CALL ONLY)',
+            'Use these details ONLY for this active call:',
+            callerDetails && callerDetails.mobileNumber ? `- Caller Mobile Number: ${callerDetails.mobileNumber}` : '',
+            callerDetails && callerDetails.name ? `- Caller Name: ${callerDetails.name}` : '',
+            (csBridge.enabled && effectiveSupportNumber) ? `- Customer Support (CS) Transfer Number: ${effectiveSupportNumber}` : '',
+            (csBridge.enabled && effectiveSupportNumber && csBridge.triggerHint) ? `- ${csBridge.triggerHint}` : ''
+        ].filter(Boolean);
+        sections.push(lines.join('\n'));
+    }
+
+    return sections.join('\n\n');
 }
 
 const SYSTEM_PROMPT = getSystemPrompt();
@@ -991,6 +1014,23 @@ const BUILT_IN_TOOLS = [
                 required: ['pincode']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'transfer_to_support',
+            description: 'Transfer and connect the active phone call to Customer Support (CS) using the support number fetched for this call. Call this whenever the customer asks to speak to CS, customer support, or a human agent.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    reason: {
+                        type: 'string',
+                        description: 'Brief reason the caller wants to speak to customer support'
+                    }
+                },
+                required: []
+            }
+        }
     }
 ];
 
@@ -1007,19 +1047,50 @@ function getActiveTools() {
 
 /**
  * Represents one active phone call AI agent session.
- * Manages its own isolated chat history.
+ * Manages its own isolated chat history and per-call caller context.
  */
 class CallSession {
-    constructor(callSid, fromNumber, toNumber, extraContext) {
+    constructor(callSid, fromNumber, toNumber, extraContext, options = {}) {
         this.callSid = callSid;
         this.from = fromNumber;
         this.to = toNumber;
+        this.callerDetails = options.callerDetails || null;
+        this.onTransfer = typeof options.onTransfer === 'function' ? options.onTransfer : null;
         this.createdAt = Date.now();
 
         // Chat history (OpenAI format), starts with the system prompt
         this.history = [
-            { role: 'system', content: getSystemPrompt(extraContext) }
+            { role: 'system', content: getSystemPrompt(extraContext, this.callerDetails) }
         ];
+    }
+
+    /**
+     * Handle `transfer_to_support` strictly using this call's own callerDetails.
+     * @param {Object} args
+     * @returns {Promise<string>}
+     */
+    async _handleTransferToSupport(args = {}) {
+        const { csBridge } = appConfig.getConfig();
+        if (!csBridge.enabled) {
+            return 'Customer support call transfer is currently disabled in configuration. Apologize briefly and continue assisting the caller.';
+        }
+
+        const apiNumber = this.callerDetails && this.callerDetails.number
+            ? String(this.callerDetails.number).trim()
+            : '';
+        const supportNumber = apiNumber
+            || (csBridge.useFallbackIfMissing && csBridge.fallbackNumber ? String(csBridge.fallbackNumber).trim() : '');
+
+        if (!supportNumber) {
+            return 'Customer support transfer number is unavailable for this call because the user-details API did not return a support number. Apologize briefly and let the caller know customer support connection is unavailable right now.';
+        }
+
+        if (!this.onTransfer) {
+            return 'Live call transfer is not supported on this channel.';
+        }
+
+        this.onTransfer(supportNumber, args.reason || 'customer requested support');
+        return `Calling customer support (${supportNumber}) to bridge with the caller right after your reply. Tell the customer in one short polite sentence to stay on the line while you connect them to customer support.`;
     }
 
     /**
@@ -1035,6 +1106,10 @@ class CallSession {
         this.history.push({ role: 'user', content: userText });
 
         const activeTools = getActiveTools();
+        const sessionImplementations = {
+            ...BUILT_IN_IMPLEMENTATIONS,
+            transfer_to_support: (toolArgs) => this._handleTransferToSupport(toolArgs)
+        };
         let responseMessage = await chatCompletion(this.history, activeTools);
 
         // ── Handle Tool Calls ──────────────────────────────────────────────
@@ -1056,7 +1131,7 @@ class CallSession {
 
                 let result;
                 try {
-                    result = await toolsManager.executeTool(name, args, BUILT_IN_IMPLEMENTATIONS);
+                    result = await toolsManager.executeTool(name, args, sessionImplementations);
                 } catch (err) {
                     result = `Tool "${name}" failed: ${err.message}`;
                 }

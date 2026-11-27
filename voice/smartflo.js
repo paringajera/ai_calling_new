@@ -79,4 +79,148 @@ function clickToCall({ customerNumber, callTimeout = 120, customerRingTimeout = 
     });
 }
 
-module.exports = { clickToCall };
+const SMARTFLO_CALL_OPTIONS_PATH = '/v1/call/options';
+
+/**
+ * Transfer an active live call to a destination number/intercom via Smartflo
+ * Call Operations API (type: "4" = Transfer).
+ *
+ * @param {Object} opts
+ * @param {string} opts.callId      - Active Smartflo call_id (stream start.callSid)
+ * @param {string} opts.destination - Target CS/agent number or intercom to connect
+ * @returns {Promise<Object>} parsed JSON response from Smartflo
+ */
+function transferCall({ callId, destination }) {
+    const token = (process.env.SMARTFLO_TOKEN || process.env.SMARTFLO_API_TOKEN || '').trim();
+    const apiKey = (process.env.SMARTFLO_API_KEY || '').trim();
+
+    if (!token && !apiKey) {
+        throw new Error('SMARTFLO_TOKEN is not set in .env');
+    }
+    if (!callId) {
+        throw new Error('callId is required to transfer an active call');
+    }
+    if (!destination) {
+        throw new Error('destination number is required to transfer an active call');
+    }
+
+    const authToken = token || apiKey;
+    const cleanDestination = String(destination).trim();
+
+    const payload = JSON.stringify({
+        type: '4',
+        call_id: String(callId),
+        intercom: cleanDestination
+    });
+
+    const headers = {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(payload),
+        'Authorization': authToken.startsWith('Bearer ') ? authToken : `Bearer ${authToken}`
+    };
+
+    console.log(`[SMARTFLO] Initiating call transfer: call_id=${callId} -> intercom=${cleanDestination}`);
+
+    return new Promise((resolve, reject) => {
+        const req = https.request({
+            hostname: SMARTFLO_HOST,
+            path: SMARTFLO_CALL_OPTIONS_PATH,
+            method: 'POST',
+            headers
+        }, (res) => {
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
+            res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
+                let data;
+                try {
+                    data = JSON.parse(body);
+                } catch (e) {
+                    return reject(new Error(`Smartflo transfer returned non-JSON response (${res.statusCode}): ${body}`));
+                }
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    console.log(`[SMARTFLO] Transfer accepted for call_id=${callId}:`, JSON.stringify(data));
+                    resolve(data);
+                } else {
+                    reject(new Error(`Smartflo transfer API error ${res.statusCode}: ${JSON.stringify(data)}`));
+                }
+            });
+        });
+
+        req.setTimeout(8000, () => req.destroy(new Error('Smartflo transfer API request timed out after 8000ms')));
+        req.on('error', reject);
+        req.write(payload);
+        req.end();
+    });
+}
+
+const SMARTFLO_HANGUP_PATH = '/v1/call/hangup';
+
+/**
+ * Terminate an active live call via Smartflo Call Hangup API.
+ * Pass either `callId` or `refId` (never both).
+ *
+ * @param {Object} opts
+ * @param {string} [opts.callId]
+ * @param {string} [opts.refId]
+ * @returns {Promise<Object>}
+ */
+function hangupCall({ callId, refId }) {
+    const token = (process.env.SMARTFLO_TOKEN || process.env.SMARTFLO_API_TOKEN || '').trim();
+    const apiKey = (process.env.SMARTFLO_API_KEY || '').trim();
+
+    if (!token && !apiKey) {
+        throw new Error('SMARTFLO_TOKEN is not set in .env');
+    }
+    if (!callId && !refId) {
+        throw new Error('callId or refId is required to hang up a call');
+    }
+
+    const authToken = token || apiKey;
+    const bodyObj = callId ? { call_id: String(callId) } : { ref_id: String(refId) };
+    const payload = JSON.stringify(bodyObj);
+
+    const headers = {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(payload),
+        'Authorization': authToken.startsWith('Bearer ') ? authToken : `Bearer ${authToken}`
+    };
+
+    console.log(`[SMARTFLO] Hanging up call:`, JSON.stringify(bodyObj));
+
+    return new Promise((resolve, reject) => {
+        const req = https.request({
+            hostname: SMARTFLO_HOST,
+            path: SMARTFLO_HANGUP_PATH,
+            method: 'POST',
+            headers
+        }, (res) => {
+            const chunks = [];
+            res.on('data', chunk => chunks.push(chunk));
+            res.on('end', () => {
+                const body = Buffer.concat(chunks).toString('utf8');
+                let data;
+                try {
+                    data = JSON.parse(body);
+                } catch (e) {
+                    return reject(new Error(`Smartflo hangup returned non-JSON response (${res.statusCode}): ${body}`));
+                }
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                    console.log(`[SMARTFLO] Hangup accepted:`, JSON.stringify(data));
+                    resolve(data);
+                } else {
+                    reject(new Error(`Smartflo hangup API error ${res.statusCode}: ${JSON.stringify(data)}`));
+                }
+            });
+        });
+
+        req.setTimeout(8000, () => req.destroy(new Error('Smartflo hangup API request timed out after 8000ms')));
+        req.on('error', reject);
+        req.write(payload);
+        req.end();
+    });
+}
+
+module.exports = { clickToCall, transferCall, hangupCall };

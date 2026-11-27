@@ -67,7 +67,19 @@ class VoicePipeline {
         this._turnId = 0; // monotonic turn counter — lets a stale, overlapping turn detect it's been superseded
         this._silenceWatchdogTimer = null;
         this._silenceRetryCount = 0;
-        this.session = new CallSession(callInfo.callSid, callInfo.from, callInfo.to, callInfo.extraContext);
+        this.onTransferCall = callInfo.onTransferCall || null;
+        this._pendingTransfer = null;
+        this._transferred = false;
+        this.session = new CallSession(
+            callInfo.callSid,
+            callInfo.from,
+            callInfo.to,
+            callInfo.extraContext,
+            {
+                callerDetails: callInfo.callerDetails || null,
+                onTransfer: (destination, reason) => this._queueTransfer(destination, reason)
+            }
+        );
 
         // Initialize VAD with speech-end callback
         // 900ms silence duration gives callers natural pause time to speak numbers
@@ -108,6 +120,7 @@ class VoicePipeline {
      * @param {string} base64Payload
      */
     processAudioChunk(base64Payload) {
+        if (this._transferred) return;
         if (this._playbackTimer) {
             this._checkBargeIn(base64Payload);
             return;
@@ -125,6 +138,7 @@ class VoicePipeline {
      * @param {string} base64Payload
      */
     _checkBargeIn(base64Payload) {
+        if (this._pendingTransfer || this._transferred) return;
         const pcm16 = base64MulawToPcm16(base64Payload);
         const rms = calculateRms(pcm16);
         const effectiveThreshold = Math.max(BARGE_IN_RMS_THRESHOLD, this.vad.noiseFloor * BARGE_IN_NOISE_MARGIN);
@@ -149,6 +163,8 @@ class VoicePipeline {
      */
     destroy() {
         this._turnId++; // discard any in-flight turn so late STT/LLM/TTS results are ignored
+        this._pendingTransfer = null;
+        this._transferred = true;
         this._clearSilenceWatchdog();
         this._stopPlayback();
         this.vad.reset();
@@ -304,7 +320,60 @@ class VoicePipeline {
         } else {
             // Every sentence failed to synthesize — nothing got said this turn.
             this._endTurnIfCurrent(myTurn);
+            if (this._pendingTransfer) {
+                await this._executePendingTransfer();
+            }
         }
+    }
+
+    /**
+     * Queue a call transfer so it runs immediately once the bot finishes
+     * speaking its confirmation sentence to the customer.
+     * @param {string} destination
+     * @param {string} [reason]
+     */
+    _queueTransfer(destination, reason = '') {
+        this._pendingTransfer = { destination, reason };
+        console.log(`[PIPELINE:${this.callInfo.callSid}] Transfer queued -> ${destination} (${reason || 'customer request'})`);
+    }
+
+    /**
+     * Execute the queued call transfer and finish the AI session.
+     */
+    async _executePendingTransfer() {
+        const transfer = this._pendingTransfer;
+        this._pendingTransfer = null;
+        if (!transfer || !this.onTransferCall) return;
+
+        this._clearSilenceWatchdog();
+        this._transferred = true;
+        console.log(`[PIPELINE:${this.callInfo.callSid}] Executing call transfer -> ${transfer.destination}`);
+
+        try {
+            await this.onTransferCall(transfer.destination, transfer.reason);
+            console.log(`[PIPELINE:${this.callInfo.callSid}] Outbound CS call triggered -> ${transfer.destination}. Waiting for bridge...`);
+            if (this.onTranscript) {
+                this.onTranscript('system', `Dialing CS (${transfer.destination}) to bridge call`);
+            }
+        } catch (err) {
+            console.error(`[PIPELINE:${this.callInfo.callSid}] Call transfer failed:`, err.message);
+            await this.resumeFromBridgeFailure(err.message);
+        }
+    }
+
+    /**
+     * Resume the AI conversation if dialing/bridging to CS fails or times out.
+     * @param {string} [reason]
+     */
+    async resumeFromBridgeFailure(reason = '') {
+        if (!this._transferred) return;
+        console.warn(`[PIPELINE:${this.callInfo.callSid}] Resuming AI after bridge failure: ${reason}`);
+        this._transferred = false;
+        const myTurn = this._beginTurn();
+        await this._respondAndSpeak(
+            '(System notice: Connecting the call to customer support could not be completed right now. Apologize briefly in 1 short sentence and ask if you can help with anything else.)',
+            myTurn
+        );
     }
 
     /**
@@ -324,9 +393,15 @@ class VoicePipeline {
             if (this._playbackQueue.length === 0) {
                 if (this._streamFinished) {
                     this._stopPlayback();
-                    // Natural completion (not a barge-in interruption) — the bot
-                    // just finished talking and is now waiting on the caller.
-                    this._startSilenceWatchdog();
+                    if (this._pendingTransfer) {
+                        this._executePendingTransfer().catch(err => {
+                            console.error(`[PIPELINE:${this.callInfo.callSid}] Transfer handler error:`, err.message);
+                        });
+                    } else {
+                        // Natural completion (not a barge-in interruption) — the bot
+                        // just finished talking and is now waiting on the caller.
+                        this._startSilenceWatchdog();
+                    }
                 }
                 // else: still waiting on the next sentence's synthesis — send
                 // nothing this tick, keep the interval alive.

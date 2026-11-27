@@ -4,24 +4,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign In — CWL AI Calling</title>
+    <title>Sign In — CWL AI Admin</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="style.css">
 </head>
 
 <body class="login-body">
+    <button type="button" id="themeToggleBtn" class="btn btn-secondary btn-sm" style="position: fixed; top: 1.25rem; right: 1.25rem;"></button>
     <div class="login-card">
         <div class="logo-icon login-logo">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                 <line x1="12" y1="19" x2="12" y2="22" />
             </svg>
         </div>
-        <h1>CWL AI Calling</h1>
-        <p class="subtitle login-subtitle">Sign in to access the control panel</p>
+        <h1>CWL Voice AI Admin</h1>
+        <p class="subtitle login-subtitle">Sign in to access the operations &amp; configuration panel</p>
 
         <form id="loginForm">
             <label for="username">Username</label>
@@ -32,7 +34,7 @@
 
             <p id="loginError" class="login-error"></p>
 
-            <button type="submit" class="btn btn-primary btn-large" id="loginBtn" style="margin-top: 1.5rem;">Sign In</button>
+            <button type="submit" class="btn btn-primary btn-large" id="loginBtn" style="margin-top: 1.25rem;">Sign In</button>
         </form>
     </div>
 

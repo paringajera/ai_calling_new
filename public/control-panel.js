@@ -5,8 +5,13 @@
 document.addEventListener('DOMContentLoaded', () => {
     const dateSelect = document.getElementById('dateSelect');
     const refreshBtn = document.getElementById('refreshBtn');
+    const searchInput = document.getElementById('historySearchInput');
+    const historyCountBadge = document.getElementById('historyCountBadge');
     const tableBody = document.getElementById('historyTableBody');
     const emptyState = document.getElementById('emptyState');
+
+    let loadedCalls = [];
+    let loadedDateStr = '';
 
     const modal = document.getElementById('detailsModal');
     const modalBody = document.getElementById('detailsModalBody');
@@ -60,6 +65,27 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function formatDateTime(dateStr, timeStr) {
+        const d = (dateStr || '').trim();
+        const t = (timeStr || '').trim();
+        if (!d && !t) return '--';
+        if (d && t) {
+            const parsed = new Date(`${d}T${t}`);
+            if (!Number.isNaN(parsed.getTime())) {
+                return parsed.toLocaleString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true
+                });
+            }
+        }
+        return [d, t].filter(Boolean).join(' ');
+    }
+
     async function loadHistory(dateStr) {
         tableBody.innerHTML = '';
         emptyState.style.display = 'none';
@@ -68,26 +94,69 @@ document.addEventListener('DOMContentLoaded', () => {
             if (redirectIfUnauthenticated(res)) return;
             const data = await res.json();
             if (!data.success) throw new Error(data.error || 'Failed to load call history');
-            renderRows(data.calls || []);
+            loadedCalls = data.calls || [];
+            loadedDateStr = data.date || dateStr;
+            applyFilterAndRender();
         } catch (err) {
             console.error('[CONTROL PANEL] Failed to load call history:', err);
+            loadedCalls = [];
+            if (historyCountBadge) historyCountBadge.textContent = '0 calls';
             emptyState.textContent = 'Failed to load call history.';
             emptyState.style.display = 'block';
         }
     }
 
-    function renderRows(calls) {
-        if (!calls.length) {
+    function applyFilterAndRender() {
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        const filtered = !query
+            ? loadedCalls
+            : loadedCalls.filter(call => {
+                const dateTimeLabel = formatDateTime(loadedDateStr, call.startTime);
+                const haystack = [
+                    call.from,
+                    call.to,
+                    dateTimeLabel,
+                    call.startTime,
+                    call.streamSid,
+                    call.callSid,
+                    call.duration,
+                    call.conversation
+                ].map(v => (v == null ? '' : String(v)).toLowerCase()).join(' ');
+                return haystack.includes(query);
+            });
+
+        renderRows(filtered, loadedDateStr, query);
+    }
+
+    function renderRows(calls, dateStr, query = '') {
+        tableBody.innerHTML = '';
+        emptyState.style.display = 'none';
+
+        if (historyCountBadge) {
+            historyCountBadge.textContent = query
+                ? `${calls.length} / ${loadedCalls.length} calls`
+                : `${loadedCalls.length} ${loadedCalls.length === 1 ? 'call' : 'calls'}`;
+        }
+
+        if (!loadedCalls.length) {
             emptyState.textContent = 'No calls recorded for this date.';
             emptyState.style.display = 'block';
             return;
         }
 
+        if (!calls.length) {
+            emptyState.textContent = `No calls matching "${query}".`;
+            emptyState.style.display = 'block';
+            return;
+        }
+
         calls.forEach((call, idx) => {
+            const dateTimeLabel = formatDateTime(dateStr, call.startTime);
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${escapeHtml(call.from)}</td>
                 <td>${escapeHtml(call.to)}</td>
+                <td>${escapeHtml(dateTimeLabel)}</td>
                 <td class="metric-value code">${escapeHtml(call.streamSid)}</td>
                 <td>${escapeHtml(call.duration)}</td>
                 <td><button class="btn btn-preset view-btn" data-idx="${idx}">View Conversation</button></td>
@@ -96,18 +165,19 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         tableBody.querySelectorAll('.view-btn').forEach(btn => {
-            btn.addEventListener('click', () => openDetails(calls[Number(btn.dataset.idx)]));
+            btn.addEventListener('click', () => openDetails(calls[Number(btn.dataset.idx)], dateStr));
         });
     }
 
-    function openDetails(call) {
+    function openDetails(call, dateStr) {
+        const dateTimeLabel = formatDateTime(dateStr, call.startTime);
         modalBody.innerHTML = `
             <div class="detail-grid">
                 <div class="metric"><span class="metric-label">Caller (From)</span><span class="metric-value">${escapeHtml(call.from)}</span></div>
                 <div class="metric"><span class="metric-label">Recipient (To)</span><span class="metric-value">${escapeHtml(call.to)}</span></div>
                 <div class="metric"><span class="metric-label">Stream SID</span><span class="metric-value code">${escapeHtml(call.streamSid)}</span></div>
                 <div class="metric"><span class="metric-label">Call SID</span><span class="metric-value code">${escapeHtml(call.callSid)}</span></div>
-                <div class="metric"><span class="metric-label">Start Time</span><span class="metric-value">${escapeHtml(call.startTime)}</span></div>
+                <div class="metric"><span class="metric-label">Date &amp; Time</span><span class="metric-value">${escapeHtml(dateTimeLabel)}</span></div>
                 <div class="metric"><span class="metric-label">Duration</span><span class="metric-value">${escapeHtml(call.duration)}</span></div>
             </div>
         `;
@@ -136,6 +206,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === 'Escape') closeModal();
     });
 
+    if (searchInput) {
+        searchInput.addEventListener('input', applyFilterAndRender);
+    }
     dateSelect.addEventListener('change', () => loadHistory(dateSelect.value));
     refreshBtn.addEventListener('click', () => loadHistory(dateSelect.value));
 

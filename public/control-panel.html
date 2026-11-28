@@ -93,9 +93,13 @@
 
             <main class="admin-content">
                 <section class="card">
-                    <div class="card-header">
-                        <h2>Calling History</h2>
-                        <div class="audio-controls" style="gap: 0.65rem;">
+                    <div class="card-header" style="flex-wrap: wrap;">
+                        <div style="display: flex; align-items: center; gap: 0.75rem;">
+                            <h2>Calling History</h2>
+                            <span class="badge badge-outline" id="historyCountBadge">0 calls</span>
+                        </div>
+                        <div class="audio-controls" style="gap: 0.65rem; flex-wrap: wrap;">
+                            <input type="search" id="historySearchInput" class="form-input" placeholder="Search caller, number, SID, transcript..." style="width: 260px; padding: 0.45rem 0.75rem;">
                             <select id="dateSelect" class="form-input" style="width: auto; cursor: pointer; padding: 0.45rem 0.75rem;"></select>
                             <button id="refreshBtn" class="btn btn-secondary btn-sm">Refresh</button>
                         </div>
@@ -107,6 +111,7 @@
                                 <tr>
                                     <th>Caller (From)</th>
                                     <th>Recipient (To)</th>
+                                    <th>Date &amp; Time</th>
                                     <th>Stream SID</th>
                                     <th>Duration</th>
                                     <th>Details</th>

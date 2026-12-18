@@ -21,6 +21,8 @@ const ENV_DEFAULTS = {
     SMARTFLO_API_KEY: process.env.SMARTFLO_API_KEY || '',
     SMARTFLO_TOKEN: process.env.SMARTFLO_TOKEN || '',
     LLM_PROVIDER: process.env.LLM_PROVIDER || 'groq',
+    STT_PROVIDER: process.env.STT_PROVIDER || (process.env.API_KEY_sarvam ? 'sarvam' : 'groq'),
+    GROQ_STT_MODEL: process.env.GROQ_STT_MODEL || 'whisper-large-v3',
     TTS_PROVIDER: process.env.TTS_PROVIDER || 'cartesia',
     CARTESIA_VOICE_ID: process.env.CARTESIA_VOICE_ID || '',
     CARTESIA_LANGUAGE: process.env.CARTESIA_LANGUAGE || 'hi',
@@ -59,6 +61,8 @@ function getDefaults() {
         },
         voice: {
             llmProvider: ENV_DEFAULTS.LLM_PROVIDER,
+            sttProvider: ENV_DEFAULTS.STT_PROVIDER,
+            groqSttModel: ENV_DEFAULTS.GROQ_STT_MODEL,
             ttsProvider: ENV_DEFAULTS.TTS_PROVIDER,
             cartesiaVoiceId: ENV_DEFAULTS.CARTESIA_VOICE_ID,
             cartesiaLanguage: ENV_DEFAULTS.CARTESIA_LANGUAGE,
@@ -92,6 +96,8 @@ function applyToEnv(cfg) {
     process.env.SMARTFLO_TOKEN = cfg.smartflo.token || ENV_DEFAULTS.SMARTFLO_TOKEN;
 
     process.env.LLM_PROVIDER = cfg.voice.llmProvider || ENV_DEFAULTS.LLM_PROVIDER;
+    process.env.STT_PROVIDER = cfg.voice.sttProvider || ENV_DEFAULTS.STT_PROVIDER;
+    process.env.GROQ_STT_MODEL = cfg.voice.groqSttModel || ENV_DEFAULTS.GROQ_STT_MODEL;
     process.env.TTS_PROVIDER = cfg.voice.ttsProvider || ENV_DEFAULTS.TTS_PROVIDER;
     process.env.CARTESIA_VOICE_ID = cfg.voice.cartesiaVoiceId || ENV_DEFAULTS.CARTESIA_VOICE_ID;
     process.env.CARTESIA_LANGUAGE = cfg.voice.cartesiaLanguage || ENV_DEFAULTS.CARTESIA_LANGUAGE;
@@ -228,6 +234,12 @@ function saveConfig(incoming = {}) {
         const vc = incoming.voice;
         if (vc.llmProvider !== undefined && ['groq', 'gemini'].includes(vc.llmProvider)) {
             next.voice.llmProvider = vc.llmProvider;
+        }
+        if (vc.sttProvider !== undefined && ['groq', 'sarvam'].includes(vc.sttProvider)) {
+            next.voice.sttProvider = vc.sttProvider;
+        }
+        if (vc.groqSttModel !== undefined && ['whisper-large-v3', 'whisper-large-v3-turbo'].includes(vc.groqSttModel)) {
+            next.voice.groqSttModel = vc.groqSttModel;
         }
         if (vc.ttsProvider !== undefined && ['cartesia', 'google', 'sarvam'].includes(vc.ttsProvider)) {
             next.voice.ttsProvider = vc.ttsProvider;

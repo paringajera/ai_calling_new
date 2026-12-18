@@ -7,7 +7,7 @@
 const https = require('https');
 const FormData = require('form-data');
 
-const GROQ_STT_MODEL = 'whisper-large-v3-turbo';
+const GROQ_STT_MODEL_DEFAULT = 'whisper-large-v3';
 // Llama models occasionally fall back to their own native tool-call syntax
 // (<function=name>{args}</function>) instead of Groq's structured tool_calls
 // field — either leaked into spoken content or rejected outright as a 400
@@ -30,12 +30,13 @@ function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) throw new Error('GROQ_API_KEY is not set in .env');
 
+    const sttModel = (process.env.GROQ_STT_MODEL || GROQ_STT_MODEL_DEFAULT).trim();
     const form = new FormData();
     form.append('file', audioBuffer, { filename: 'audio.wav', contentType: mimeType });
-    form.append('model', GROQ_STT_MODEL);
+    form.append('model', sttModel);
     form.append('language', language);
+    form.append('temperature', '0');
     form.append('response_format', 'json');
-    form.append('prompt', 'Docket number, shipment number, 63770075, 63656918, 90084429, LR tracking, continuous digits.');
 
     return new Promise((resolve, reject) => {
         const req = https.request({

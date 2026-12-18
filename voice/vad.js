@@ -18,7 +18,8 @@ const DEFAULT_VAD_CONFIG = {
     sampleRate: 8000,         // Telephony audio sample rate
     noiseMargin: 2.5,         // Effective threshold = noise floor * this margin (adapts to line/background noise)
     noiseFloorAlpha: 0.05,    // EMA smoothing for the noise floor estimate (higher = adapts faster)
-    confirmChunks: 3          // Consecutive above-threshold chunks (~60ms @ 20ms/chunk) required before treating a blip as real speech
+    confirmChunks: 3,         // Consecutive above-threshold chunks (~60ms @ 20ms/chunk) required before treating a blip as real speech
+    preBufferChunks: 8        // Rolling lookback (~160ms) so soft opening consonants aren't clipped
 };
 
 // ─── VoiceActivityDetector Class ─────────────────────────────────────────────
@@ -54,6 +55,7 @@ class VoiceActivityDetector {
         this._noiseFloor = this.config.silenceThreshold;
         this._pendingStreak = 0;   // consecutive above-threshold chunks not yet confirmed as real speech
         this._preBuffer = [];      // rolling lookback so confirmed speech isn't clipped at the start
+        this._silenceChunks = 0;   // trailing below-threshold chunks since last speech energy
     }
 
     /**
@@ -79,6 +81,7 @@ class VoiceActivityDetector {
         if (rms > effectiveThreshold) {
             // ── ABOVE THRESHOLD ─────────────────────────────────────────────
             this._clearSilenceTimer();
+            this._silenceChunks = 0;
 
             if (this._isSpeaking) {
                 // Already confirmed speech — keep accumulating.
@@ -87,10 +90,10 @@ class VoiceActivityDetector {
                 return;
             }
 
-            // Not yet confirmed: require a short sustained run before
-            // committing, so a single loud blip can't start a recording.
+            // Not yet confirmed: keep a rolling pre-buffer so opening syllables
+            // aren't clipped once confirmChunks consecutive loud chunks arrive.
             this._preBuffer.push(pcm16);
-            if (this._preBuffer.length > this.config.confirmChunks) this._preBuffer.shift();
+            if (this._preBuffer.length > this.config.preBufferChunks) this._preBuffer.shift();
             this._pendingStreak++;
 
             if (this._pendingStreak < this.config.confirmChunks) return;
@@ -113,19 +116,27 @@ class VoiceActivityDetector {
 
         } else {
             // ── BELOW THRESHOLD ─────────────────────────────────────────────
-            // Slowly adapt the noise floor toward the current ambient level.
-            this._noiseFloor = this._noiseFloor * (1 - this.config.noiseFloorAlpha) + rms * this.config.noiseFloorAlpha;
-
             if (this._isSpeaking) {
+                // CRITICAL: Preserve soft consonants and natural inter-word
+                // pauses inside an active utterance instead of dropping frames
+                // (dropping below-threshold frames splices words together and
+                // garbles Hindi STT).
+                this._audioAccumulator.push(pcm16);
+                this._totalSamplesAccumulated += pcm16.length;
+                this._silenceChunks++;
+
                 if (!this._silenceTimer) {
                     this._silenceTimer = setTimeout(() => {
                         this._fireSpeechEnd();
                     }, this.config.silenceDurationMs);
                 }
             } else {
-                // Blip didn't sustain — forget it.
+                // Slowly adapt the noise floor only while idle (never during speech)
+                this._noiseFloor = this._noiseFloor * (1 - this.config.noiseFloorAlpha) + rms * this.config.noiseFloorAlpha;
+                // Keep rolling lookback warm, but reset streak so isolated blips can't trigger
+                this._preBuffer.push(pcm16);
+                if (this._preBuffer.length > this.config.preBufferChunks) this._preBuffer.shift();
                 this._pendingStreak = 0;
-                this._preBuffer = [];
             }
         }
     }
@@ -162,6 +173,7 @@ class VoiceActivityDetector {
         this._startTime = null;
         this._pendingStreak = 0;
         this._preBuffer = [];
+        this._silenceChunks = 0;
     }
 
     get isSpeaking() {
@@ -185,6 +197,15 @@ class VoiceActivityDetector {
         }
 
         this._isSpeaking = false;
+
+        // Keep up to ~200ms (10 chunks) of trailing silence so final consonants
+        // stay natural, and trim excess dead air from the end.
+        const keepTrailing = 10;
+        if (this._silenceChunks > keepTrailing && this._audioAccumulator.length > keepTrailing) {
+            const trimCount = Math.min(this._silenceChunks - keepTrailing, this._audioAccumulator.length - 1);
+            this._audioAccumulator.splice(this._audioAccumulator.length - trimCount, trimCount);
+        }
+        this._silenceChunks = 0;
 
         // Merge all accumulated Int16Array chunks into one contiguous buffer
         const merged = mergeInt16Arrays(this._audioAccumulator);

@@ -9,7 +9,7 @@
 
 const { VoiceActivityDetector, calculateRms } = require('./vad');
 const { base64MulawToPcm16 } = require('./mulaw');
-const { transcribeAudio } = require('../ai/groq');
+const { transcribeAudio } = require('../ai/stt');
 const { synthesizeSpeech } = require('../ai/tts');
 const { CallSession } = require('../ai/agent');
 
@@ -87,7 +87,7 @@ class VoicePipeline {
         this.vad = new VoiceActivityDetector(
             {
                 silenceThreshold: 200,
-                silenceDurationMs: 500,
+                silenceDurationMs: 700,
                 maxRecordingMs: 30000
             },
             (pcm16Buffer) => this._onSpeechDetected(pcm16Buffer),
@@ -211,14 +211,21 @@ class VoicePipeline {
      * @param {Int16Array} pcm16Buffer - Merged PCM16 speech audio at 8kHz
      */
     async _onSpeechDetected(pcm16Buffer) {
+        if (!pcm16Buffer || pcm16Buffer.length < 2400) {
+            console.log(`[PIPELINE:${this.callInfo.callSid}] Ignoring too-short audio burst (${pcm16Buffer ? pcm16Buffer.length : 0} samples)`);
+            return;
+        }
         const myTurn = this._beginTurn();
         try {
-            // 1. Convert PCM16 to WAV for Whisper
-            const wavBuffer = pcm16ToWav(pcm16Buffer);
+            // 1. Normalize quiet phone audio & convert PCM16 to WAV for STT
+            const { normalized, peak, gain } = normalizePcm16(pcm16Buffer);
+            const wavBuffer = pcm16ToWav(normalized);
+            const durationMs = Math.round((pcm16Buffer.length / 8000) * 1000);
 
-            console.log(`[PIPELINE:${this.callInfo.callSid}] STT → Transcribing ${pcm16Buffer.length} samples...`);
+            console.log(`[PIPELINE:${this.callInfo.callSid}] STT → Transcribing ${durationMs}ms (peak=${peak}, gain=${gain.toFixed(1)}x, provider=${process.env.STT_PROVIDER || 'auto'})...`);
 
-            // 2. Transcribe with Whisper via Groq
+            // 2. Transcribe with configured STT provider (Sarvam / Groq Whisper)
+            const sttStart = Date.now();
             let userText = '';
             try {
                 userText = await transcribeAudio(wavBuffer, 'audio/wav', 'hi');
@@ -227,6 +234,7 @@ class VoicePipeline {
                 this._endTurnIfCurrent(myTurn);
                 return;
             }
+            console.log(`[PIPELINE:${this.callInfo.callSid}] STT raw (${Date.now() - sttStart}ms) → "${userText}"`);
 
             // A barge-in (or another completed turn) may have superseded us
             // while STT was in flight — drop this turn rather than act on it.
@@ -484,6 +492,33 @@ class VoicePipeline {
             myTurn
         );
     }
+}
+
+/**
+ * Peak-normalize quiet 8kHz telephony PCM16 audio up toward a healthy level
+ * (~22000 on 32768 scale) so STT doesn't mishear soft voices, while capping
+ * max gain at 6x so pure background noise isn't over-amplified.
+ * @param {Int16Array} pcm16
+ * @returns {{ normalized: Int16Array, peak: number, gain: number }}
+ */
+function normalizePcm16(pcm16) {
+    let peak = 0;
+    for (let i = 0; i < pcm16.length; i++) {
+        const abs = Math.abs(pcm16[i]);
+        if (abs > peak) peak = abs;
+    }
+
+    if (peak < 500 || peak >= 18000) {
+        return { normalized: pcm16, peak, gain: 1 };
+    }
+
+    const gain = Math.min(6.0, 22000 / peak);
+    const out = new Int16Array(pcm16.length);
+    for (let i = 0; i < pcm16.length; i++) {
+        const scaled = Math.round(pcm16[i] * gain);
+        out[i] = scaled > 32767 ? 32767 : (scaled < -32768 ? -32768 : scaled);
+    }
+    return { normalized: out, peak, gain };
 }
 
 /**

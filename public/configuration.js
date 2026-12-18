@@ -42,6 +42,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Voice & AI inputs
     const vcLlmProvider = document.getElementById('vcLlmProvider');
+    const vcSttProvider = document.getElementById('vcSttProvider');
+    const vcGroqSttModel = document.getElementById('vcGroqSttModel');
     const vcTtsProvider = document.getElementById('vcTtsProvider');
     const vcCartesiaVoiceId = document.getElementById('vcCartesiaVoiceId');
     const vcCartesiaLanguage = document.getElementById('vcCartesiaLanguage');
@@ -128,6 +130,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const vc = cfg.voice || {};
         vcLlmProvider.value = vc.llmProvider || 'groq';
+        vcSttProvider.value = vc.sttProvider || 'groq';
+        vcGroqSttModel.value = vc.groqSttModel || 'whisper-large-v3';
         vcTtsProvider.value = vc.ttsProvider || 'cartesia';
         vcCartesiaVoiceId.value = vc.cartesiaVoiceId || '';
         vcCartesiaLanguage.value = vc.cartesiaLanguage || 'hi';
@@ -173,6 +177,8 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             voice: {
                 llmProvider: vcLlmProvider.value,
+                sttProvider: vcSttProvider.value,
+                groqSttModel: vcGroqSttModel.value,
                 ttsProvider: vcTtsProvider.value,
                 cartesiaVoiceId: vcCartesiaVoiceId.value.trim(),
                 cartesiaLanguage: vcCartesiaLanguage.value.trim(),

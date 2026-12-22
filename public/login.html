@@ -30,12 +30,21 @@
             <input type="text" id="username" name="username" class="login-input" autocomplete="username" required autofocus>
 
             <label for="password" style="margin-top: 1rem;">Password</label>
-            <input type="password" id="password" name="password" class="login-input" autocomplete="current-password" required>
+            <div class="password-wrap">
+                <input type="password" id="password" name="password" class="login-input" autocomplete="current-password" required>
+                <button type="button" class="password-toggle-btn" aria-label="Show password" onclick="const p=document.getElementById('password'); const s=p.type==='password'; p.type=s?'text':'password'; this.setAttribute('aria-label', s?'Hide password':'Show password');">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                </button>
+            </div>
 
             <p id="loginError" class="login-error"></p>
 
             <button type="submit" class="btn btn-primary btn-large" id="loginBtn" style="margin-top: 1.25rem;">Sign In</button>
         </form>
+        <p class="login-footer-note">Protected Admin Console • CWL Voice AI</p>
     </div>
 
     <script src="login.js"></script>

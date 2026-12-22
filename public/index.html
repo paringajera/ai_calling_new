@@ -40,6 +40,7 @@
                         <rect x="3" y="14" width="7" height="7" rx="1.5" />
                     </svg>
                     Live Dashboard
+                    <span class="nav-live-dot" title="Live Console"></span>
                 </a>
                 <a class="nav-item" href="control-panel.html">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -285,8 +286,7 @@
                         <span class="badge badge-outline" id="promptStatusBadge">Loading...</span>
                     </div>
                     <div class="prompt-editor-container" style="display: flex; flex-direction: column; gap: 1rem;">
-                        <textarea id="systemPromptArea" rows="10"
-                            style="width: 100%; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 1rem; color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86rem; resize: vertical; outline: none; line-height: 1.55;"
+                        <textarea id="systemPromptArea" class="prompt-textarea" rows="10"
                             placeholder="Loading system prompt..."></textarea>
                         <div style="display: flex; justify-content: space-between; gap: 1rem; align-items: center; flex-wrap: wrap;">
                             <span class="mic-hint">Caller Lookup &amp; CS Transfer rules are managed in <a href="configuration.html" style="color: #60a5fa; text-decoration: none;">Configuration</a>.</span>

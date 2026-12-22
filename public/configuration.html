@@ -92,9 +92,19 @@
             </header>
 
             <main class="admin-content">
+                <div class="config-tabs" role="tablist" aria-label="Configuration sections">
+                    <button type="button" class="config-tab active" data-tab="all">All Sections</button>
+                    <button type="button" class="config-tab" data-tab="lookup">Caller Lookup</button>
+                    <button type="button" class="config-tab" data-tab="bridge">CS Bridge</button>
+                    <button type="button" class="config-tab" data-tab="smartflo">Smartflo</button>
+                    <button type="button" class="config-tab" data-tab="voice">AI &amp; Voice</button>
+                    <button type="button" class="config-tab" data-tab="vad">Timing &amp; Noise</button>
+                    <button type="button" class="config-tab" data-tab="prompt">System Prompt</button>
+                </div>
+
                 <div class="config-grid">
                     <!-- 1. Incoming Caller Lookup API -->
-                    <section class="card" style="display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="lookup" style="display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>1. Caller Lookup API (Per-Call)</h2>
                             <span class="badge" id="lookupStatusBadge">Loading...</span>
@@ -174,7 +184,7 @@
                     </section>
 
                     <!-- 2. CS Call Bridge Settings -->
-                    <section class="card" style="display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="bridge" style="display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>2. Customer Support (CS) Call Bridge</h2>
                             <span class="badge" id="bridgeStatusBadge">Loading...</span>
@@ -241,7 +251,7 @@
                     </section>
 
                     <!-- 3. Smartflo Telephony Settings -->
-                    <section class="card" style="display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="smartflo" style="display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>3. Smartflo Telephony Settings</h2>
                             <span class="badge badge-outline" id="smartfloStatusBadge">Loading...</span>
@@ -286,7 +296,7 @@
                     </section>
 
                     <!-- 4. AI & Voice Provider Settings -->
-                    <section class="card" style="display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="voice" style="display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>4. AI &amp; Voice Providers</h2>
                             <span class="badge badge-outline">Live Switch</span>
@@ -363,7 +373,7 @@
                     </section>
 
                     <!-- 5. Voice Timing & Noise Cancellation (VAD) -->
-                    <section class="card" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="vad" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>5. Voice Timing &amp; Noise Cancellation (VAD)</h2>
                             <span class="badge badge-outline" id="vadPresetBadge">Custom</span>
@@ -476,7 +486,7 @@
                     </section>
 
                     <!-- 6. System Prompt Editor -->
-                    <section class="card" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
+                    <section class="card config-section" data-section="prompt" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
                             <h2>6. Base System Prompt (<code>prompt/system_prompt.txt</code>)</h2>
                             <span class="badge badge-outline" id="promptStatusBadge">Loading...</span>
@@ -484,8 +494,7 @@
                         <p class="mic-hint">
                             Caller profile &amp; CS transfer rules from Sections 1 &amp; 2 are appended automatically per call on top of this base prompt.
                         </p>
-                        <textarea id="systemPromptArea" rows="10"
-                            style="width: 100%; background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 1rem; color: var(--text-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86rem; resize: vertical; outline: none; line-height: 1.55;"
+                        <textarea id="systemPromptArea" class="prompt-textarea" rows="10"
                             placeholder="Loading system prompt..."></textarea>
                         <div style="display: flex; justify-content: flex-end; gap: 0.75rem; align-items: center;">
                             <button type="button" id="savePromptBtn" class="btn btn-secondary">Save Prompt Only</button>
@@ -498,6 +507,32 @@
     </div>
 
     <script src="configuration.js"></script>
+    <script>
+        // Pure UI tab switcher for Configuration sections
+        (function () {
+            const tabs = document.querySelectorAll('.config-tab');
+            const sections = document.querySelectorAll('.config-section');
+            const grid = document.querySelector('.config-grid');
+            tabs.forEach(tab => {
+                tab.addEventListener('click', () => {
+                    const target = tab.dataset.tab;
+                    tabs.forEach(t => t.classList.toggle('active', t === tab));
+                    sections.forEach(sec => {
+                        const show = target === 'all' || sec.dataset.section === target;
+                        sec.classList.toggle('is-hidden', !show);
+                        if (target !== 'all' && show) {
+                            sec.style.gridColumn = '1 / -1';
+                        } else if (sec.dataset.section === 'vad' || sec.dataset.section === 'prompt') {
+                            sec.style.gridColumn = '1 / -1';
+                        } else {
+                            sec.style.gridColumn = '';
+                        }
+                    });
+                    if (grid) grid.scrollTop = 0;
+                });
+            });
+        })();
+    </script>
 </body>
 
 </html>

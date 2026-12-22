@@ -7,6 +7,7 @@
 const https = require('https');
 const FormData = require('form-data');
 
+const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 10 });
 const DEFAULT_SARVAM_STT_MODEL = 'saaras:v4';
 
 /**
@@ -36,6 +37,7 @@ function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
             hostname: 'api.sarvam.ai',
             path: '/speech-to-text',
             method: 'POST',
+            agent: httpsAgent,
             headers: {
                 ...form.getHeaders(),
                 'api-subscription-key': apiKey

@@ -1264,3 +1264,77 @@ canvas {
     color: #f87171;
     border: 1px solid rgba(239, 68, 68, 0.35);
 }
+
+/* VAD Presets & Sliders */
+.vad-presets-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 0.95rem;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.vad-preset-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.vad-preset-btn.active {
+    background: rgba(59, 130, 246, 0.18);
+    border-color: var(--accent-blue);
+    color: var(--text-code);
+    font-weight: 600;
+}
+
+.slider-control {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.2rem;
+}
+
+.slider-control input[type="range"] {
+    flex: 1;
+    min-width: 90px;
+    accent-color: var(--accent-blue);
+    cursor: pointer;
+    height: 6px;
+}
+
+.slider-control .num-box {
+    width: 78px;
+    text-align: center;
+    padding: 0.38rem 0.45rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.slider-step-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    flex-shrink: 0;
+    font-size: 1rem;
+    line-height: 1;
+    border-radius: 7px;
+}
+
+.slider-ends {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    margin-top: 0.25rem;
+}
+
+.vad-card-item {
+    padding: 0.85rem 0.95rem;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}

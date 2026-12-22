@@ -18,17 +18,21 @@
 const https = require('https');
 const { stripMarkdown } = require('./textUtils');
 
+const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 10 });
 const CARTESIA_API_VERSION = '2026-03-01';
 const DEFAULT_MODEL = 'sonic-3.5';
 const DEFAULT_LANGUAGE = 'hi';
 
 /**
  * Synthesize text to MULAW speech using Cartesia's TTS API.
+ * When `onChunk` is supplied, raw pcm_mulaw bytes are emitted immediately as
+ * they stream from Cartesia (cutting time-to-first-audio dramatically).
  * @param {string} text
  * @param {string} [forceLang] - overrides CARTESIA_LANGUAGE for this call
+ * @param {Function|null} [onChunk] - optional streaming callback receiving Buffer chunks
  * @returns {Promise<Buffer>} raw MULAW audio buffer (8kHz)
  */
-function synthesizeSpeech(text, forceLang = null) {
+function synthesizeSpeech(text, forceLang = null, onChunk = null) {
     const apiKey = process.env.CARTESIA_API_KEY;
     if (!apiKey) throw new Error('CARTESIA_API_KEY is not set in .env');
 
@@ -56,6 +60,7 @@ function synthesizeSpeech(text, forceLang = null) {
             hostname: 'api.cartesia.ai',
             path: '/tts/bytes',
             method: 'POST',
+            agent: httpsAgent,
             headers: {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(payload),
@@ -64,10 +69,16 @@ function synthesizeSpeech(text, forceLang = null) {
             }
         }, (res) => {
             const chunks = [];
-            res.on('data', chunk => chunks.push(chunk));
+            const isOk = res.statusCode === 200;
+            res.on('data', chunk => {
+                chunks.push(chunk);
+                if (isOk && typeof onChunk === 'function' && chunk.length > 0) {
+                    onChunk(chunk);
+                }
+            });
             res.on('end', () => {
                 const body = Buffer.concat(chunks);
-                if (res.statusCode !== 200) {
+                if (!isOk) {
                     return reject(new Error(`Cartesia TTS API error ${res.statusCode}: ${body.toString('utf8').slice(0, 500)}`));
                 }
                 // container: 'raw' + pcm_mulaw returns audio bytes directly — nothing to strip.

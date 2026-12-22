@@ -362,10 +362,123 @@
                         </div>
                     </section>
 
-                    <!-- 5. System Prompt Editor -->
+                    <!-- 5. Voice Timing & Noise Cancellation (VAD) -->
                     <section class="card" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
                         <div class="card-header" style="margin-bottom: 0;">
-                            <h2>5. Base System Prompt (<code>prompt/system_prompt.txt</code>)</h2>
+                            <h2>5. Voice Timing &amp; Noise Cancellation (VAD)</h2>
+                            <span class="badge badge-outline" id="vadPresetBadge">Custom</span>
+                        </div>
+                        <p class="mic-hint">
+                            Pick a ready preset or adjust sliders with <strong>− / +</strong> to tune reply speed, background noise gating, and interruption sensitivity. Defaults come from <code>.env</code>.
+                        </p>
+
+                        <div class="vad-presets-bar">
+                            <div>
+                                <div class="toggle-title">Quick Environment Presets</div>
+                                <div class="toggle-sub">1 click to apply balanced values, then fine-tune below if needed</div>
+                            </div>
+                            <div class="vad-preset-group">
+                                <button type="button" class="btn btn-secondary btn-sm vad-preset-btn" data-preset="quiet">Quiet Office</button>
+                                <button type="button" class="btn btn-secondary btn-sm vad-preset-btn" data-preset="normal">Normal Mobile</button>
+                                <button type="button" class="btn btn-secondary btn-sm vad-preset-btn" data-preset="noisy">Noisy Traffic</button>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-3">
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadSilenceMs">Reply Wait / Silence (<code>VAD_SILENCE_MS</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadSilenceMs" data-dir="-1">−</button>
+                                    <input type="range" id="vadSilenceMsRange" data-for="vadSilenceMs" min="200" max="1500" step="25" value="450">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadSilenceMs" data-dir="1">+</button>
+                                    <input type="number" id="vadSilenceMs" class="form-input num-box" min="200" max="3000" step="25" placeholder="450">
+                                </div>
+                                <div class="slider-ends"><span>Fast (200ms)</span><span>Patient (1500ms)</span></div>
+                                <small class="form-hint">Kitni der chup rehne par bot reply shuru kare.</small>
+                            </div>
+
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadSilenceThreshold">Min Voice Floor (<code>VAD_SILENCE_THRESHOLD</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadSilenceThreshold" data-dir="-1">−</button>
+                                    <input type="range" id="vadSilenceThresholdRange" data-for="vadSilenceThreshold" min="50" max="1200" step="10" value="200">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadSilenceThreshold" data-dir="1">+</button>
+                                    <input type="number" id="vadSilenceThreshold" class="form-input num-box" min="50" max="3000" step="10" placeholder="200">
+                                </div>
+                                <div class="slider-ends"><span>Soft Voice (50)</span><span>Reject Noise (1200)</span></div>
+                                <small class="form-hint">Isse dheemi aawaz ko voice nahi maana jayega.</small>
+                            </div>
+
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadNoiseMargin">Noise Margin (<code>VAD_NOISE_MARGIN</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadNoiseMargin" data-dir="-1">−</button>
+                                    <input type="range" id="vadNoiseMarginRange" data-for="vadNoiseMargin" min="1" max="6" step="0.1" value="2.5">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadNoiseMargin" data-dir="1">+</button>
+                                    <input type="number" id="vadNoiseMargin" class="form-input num-box" min="1" max="8" step="0.1" placeholder="2.5">
+                                </div>
+                                <div class="slider-ends"><span>Sensitive (1.0x)</span><span>Strict (6.0x)</span></div>
+                                <small class="form-hint">Background noise se kitna guna tez voice chahiye.</small>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-3">
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadConfirmChunks">Speech Confirm (<code>VAD_CONFIRM_CHUNKS</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadConfirmChunks" data-dir="-1">−</button>
+                                    <input type="range" id="vadConfirmChunksRange" data-for="vadConfirmChunks" min="1" max="10" step="1" value="3">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadConfirmChunks" data-dir="1">+</button>
+                                    <input type="number" id="vadConfirmChunks" class="form-input num-box" min="1" max="10" step="1" placeholder="3">
+                                </div>
+                                <div class="slider-ends"><span>Instant (20ms)</span><span>Filter Clicks (200ms)</span></div>
+                                <small class="form-hint">1 chunk = 20ms. Zyada rakhne se click/cough ignore honge.</small>
+                            </div>
+
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadBargeInRms">Barge-In Volume (<code>BARGE_IN_RMS_THRESHOLD</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInRms" data-dir="-1">−</button>
+                                    <input type="range" id="vadBargeInRmsRange" data-for="vadBargeInRms" min="100" max="2000" step="50" value="500">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInRms" data-dir="1">+</button>
+                                    <input type="number" id="vadBargeInRms" class="form-input num-box" min="100" max="5000" step="50" placeholder="500">
+                                </div>
+                                <div class="slider-ends"><span>Easy Stop (100)</span><span>Ignore Echo (2000)</span></div>
+                                <small class="form-hint">Bot bol raha ho tab beech me rokne ka minimum volume.</small>
+                            </div>
+
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadBargeInMargin">Barge-In Margin (<code>BARGE_IN_NOISE_MARGIN</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInMargin" data-dir="-1">−</button>
+                                    <input type="range" id="vadBargeInMarginRange" data-for="vadBargeInMargin" min="1" max="6" step="0.1" value="3.0">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInMargin" data-dir="1">+</button>
+                                    <input type="number" id="vadBargeInMargin" class="form-input num-box" min="1" max="8" step="0.1" placeholder="3.0">
+                                </div>
+                                <div class="slider-ends"><span>Sensitive (1.0x)</span><span>Strict (6.0x)</span></div>
+                                <small class="form-hint">Bot ko rokne ke liye background noise × margin.</small>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-3">
+                            <div class="form-group vad-card-item">
+                                <label class="form-label" for="vadBargeInChunks">Barge-In Confirm (<code>BARGE_IN_CONFIRM_CHUNKS</code>)</label>
+                                <div class="slider-control">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInChunks" data-dir="-1">−</button>
+                                    <input type="range" id="vadBargeInChunksRange" data-for="vadBargeInChunks" min="1" max="10" step="1" value="3">
+                                    <button type="button" class="btn btn-secondary slider-step-btn" data-target="vadBargeInChunks" data-dir="1">+</button>
+                                    <input type="number" id="vadBargeInChunks" class="form-input num-box" min="1" max="10" step="1" placeholder="3">
+                                </div>
+                                <div class="slider-ends"><span>Instant (20ms)</span><span>Stable (200ms)</span></div>
+                                <small class="form-hint">1 chunk = 20ms. Zyada rakhne se "hmm"/echo par bot nahi rukega.</small>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- 6. System Prompt Editor -->
+                    <section class="card" style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.95rem;">
+                        <div class="card-header" style="margin-bottom: 0;">
+                            <h2>6. Base System Prompt (<code>prompt/system_prompt.txt</code>)</h2>
                             <span class="badge badge-outline" id="promptStatusBadge">Loading...</span>
                         </div>
                         <p class="mic-hint">

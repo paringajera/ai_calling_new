@@ -7,6 +7,7 @@
 const https = require('https');
 const FormData = require('form-data');
 
+const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 10 });
 const GROQ_STT_MODEL_DEFAULT = 'whisper-large-v3';
 // Llama models occasionally fall back to their own native tool-call syntax
 // (<function=name>{args}</function>) instead of Groq's structured tool_calls
@@ -43,6 +44,7 @@ function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
             hostname: 'api.groq.com',
             path: '/openai/v1/audio/transcriptions',
             method: 'POST',
+            agent: httpsAgent,
             headers: { ...form.getHeaders(), 'Authorization': `Bearer ${apiKey}` }
         }, (res) => {
             const chunks = [];
@@ -106,21 +108,27 @@ function extractLeakedToolCalls(text) {
  * @param {string} modelName - Model name override
  * @returns {Promise<Object>} - Response message { role, content, tool_calls? }
  */
-function chatCompletion(messages, tools = [], modelName = GROQ_LLM_MODEL) {
+function chatCompletion(messages, tools = [], modelName = process.env.GROQ_LLM_MODEL || GROQ_LLM_MODEL) {
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) throw new Error('GROQ_API_KEY is not set in .env');
 
-    const payload = JSON.stringify({
+    const bodyObj = {
         model: modelName,
         messages,
         ...(tools && tools.length ? { tools, tool_choice: 'auto' } : {})
-    });
+    };
+    // Lower hidden thinking overhead on gpt-oss reasoning models for faster live voice turns
+    if (/gpt-oss/i.test(modelName)) {
+        bodyObj.reasoning_effort = process.env.GROQ_REASONING_EFFORT || 'low';
+    }
+    const payload = JSON.stringify(bodyObj);
 
     return new Promise((resolve, reject) => {
         const req = https.request({
             hostname: 'api.groq.com',
             path: '/openai/v1/chat/completions',
             method: 'POST',
+            agent: httpsAgent,
             headers: {
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(payload),

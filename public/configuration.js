@@ -51,6 +51,96 @@ document.addEventListener('DOMContentLoaded', () => {
     const vcSarvamLang = document.getElementById('vcSarvamLang');
     const vcSarvamPace = document.getElementById('vcSarvamPace');
 
+    // VAD & Noise Cancellation inputs
+    const vadSilenceMs = document.getElementById('vadSilenceMs');
+    const vadSilenceThreshold = document.getElementById('vadSilenceThreshold');
+    const vadNoiseMargin = document.getElementById('vadNoiseMargin');
+    const vadConfirmChunks = document.getElementById('vadConfirmChunks');
+    const vadBargeInRms = document.getElementById('vadBargeInRms');
+    const vadBargeInMargin = document.getElementById('vadBargeInMargin');
+    const vadBargeInChunks = document.getElementById('vadBargeInChunks');
+    const vadPresetBadge = document.getElementById('vadPresetBadge');
+    const vadPresetBtns = document.querySelectorAll('.vad-preset-btn');
+
+    const VAD_PRESETS = {
+        quiet: {
+            label: 'Quiet Office',
+            silenceMs: 400,
+            silenceThreshold: 180,
+            noiseMargin: 2.2,
+            confirmChunks: 3,
+            bargeInRmsThreshold: 450,
+            bargeInNoiseMargin: 2.8,
+            bargeInConfirmChunks: 3
+        },
+        normal: {
+            label: 'Normal Mobile',
+            silenceMs: 450,
+            silenceThreshold: 200,
+            noiseMargin: 2.5,
+            confirmChunks: 3,
+            bargeInRmsThreshold: 500,
+            bargeInNoiseMargin: 3.0,
+            bargeInConfirmChunks: 3
+        },
+        noisy: {
+            label: 'Noisy Traffic',
+            silenceMs: 550,
+            silenceThreshold: 350,
+            noiseMargin: 3.5,
+            confirmChunks: 5,
+            bargeInRmsThreshold: 800,
+            bargeInNoiseMargin: 4.0,
+            bargeInConfirmChunks: 5
+        }
+    };
+
+    const VAD_FIELD_MAP = [
+        ['vadSilenceMs', 'silenceMs'],
+        ['vadSilenceThreshold', 'silenceThreshold'],
+        ['vadNoiseMargin', 'noiseMargin'],
+        ['vadConfirmChunks', 'confirmChunks'],
+        ['vadBargeInRms', 'bargeInRmsThreshold'],
+        ['vadBargeInMargin', 'bargeInNoiseMargin'],
+        ['vadBargeInChunks', 'bargeInConfirmChunks']
+    ];
+
+    function syncVadRangesFromNumbers() {
+        VAD_FIELD_MAP.forEach(([id]) => {
+            const numEl = document.getElementById(id);
+            const rangeEl = document.getElementById(id + 'Range');
+            if (numEl && rangeEl) {
+                const min = Number(rangeEl.min);
+                const max = Number(rangeEl.max);
+                const val = Number(numEl.value);
+                if (Number.isFinite(val)) {
+                    rangeEl.value = Math.min(max, Math.max(min, val));
+                }
+            }
+        });
+        updateVadPresetHighlight();
+    }
+
+    function updateVadPresetHighlight() {
+        let matchedKey = null;
+        for (const [key, preset] of Object.entries(VAD_PRESETS)) {
+            const isMatch = VAD_FIELD_MAP.every(([id, prop]) => {
+                const numEl = document.getElementById(id);
+                return numEl && Math.abs(Number(numEl.value) - Number(preset[prop])) < 0.01;
+            });
+            if (isMatch) {
+                matchedKey = key;
+                break;
+            }
+        }
+        vadPresetBtns.forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.preset === matchedKey);
+        });
+        if (vadPresetBadge) {
+            vadPresetBadge.textContent = matchedKey ? VAD_PRESETS[matchedKey].label : 'Custom';
+        }
+    }
+
     // Prompt & Testers
     const systemPromptArea = document.getElementById('systemPromptArea');
     const promptStatusBadge = document.getElementById('promptStatusBadge');
@@ -139,6 +229,16 @@ document.addEventListener('DOMContentLoaded', () => {
         vcSarvamLang.value = vc.sarvamLanguageCode || 'hi-IN';
         vcSarvamPace.value = vc.sarvamPace || 1;
 
+        const vd = cfg.vad || {};
+        vadSilenceMs.value = vd.silenceMs ?? 450;
+        vadSilenceThreshold.value = vd.silenceThreshold ?? 200;
+        vadNoiseMargin.value = vd.noiseMargin ?? 2.5;
+        vadConfirmChunks.value = vd.confirmChunks ?? 3;
+        vadBargeInRms.value = vd.bargeInRmsThreshold ?? 500;
+        vadBargeInMargin.value = vd.bargeInNoiseMargin ?? 3.0;
+        vadBargeInChunks.value = vd.bargeInConfirmChunks ?? 3;
+        syncVadRangesFromNumbers();
+
         updateStatusBadges();
     }
 
@@ -185,6 +285,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 sarvamSpeaker: vcSarvamSpeaker.value.trim(),
                 sarvamLanguageCode: vcSarvamLang.value.trim(),
                 sarvamPace: Number(vcSarvamPace.value) || 1
+            },
+            vad: {
+                silenceMs: Number(vadSilenceMs.value) || 450,
+                silenceThreshold: Number(vadSilenceThreshold.value) || 200,
+                noiseMargin: Number(vadNoiseMargin.value) || 2.5,
+                confirmChunks: Number(vadConfirmChunks.value) || 3,
+                bargeInRmsThreshold: Number(vadBargeInRms.value) || 500,
+                bargeInNoiseMargin: Number(vadBargeInMargin.value) || 3.0,
+                bargeInConfirmChunks: Number(vadBargeInChunks.value) || 3
             }
         };
     }
@@ -254,6 +363,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
     clEnabled.addEventListener('change', updateStatusBadges);
     cbEnabled.addEventListener('change', updateStatusBadges);
+
+    // Preset buttons
+    vadPresetBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const preset = VAD_PRESETS[btn.dataset.preset];
+            if (!preset) return;
+            VAD_FIELD_MAP.forEach(([id, prop]) => {
+                const numEl = document.getElementById(id);
+                if (numEl) numEl.value = preset[prop];
+            });
+            syncVadRangesFromNumbers();
+            showToast(`Applied "${preset.label}" preset — click Save to persist.`);
+        });
+    });
+
+    // Two-way sync between range sliders and number inputs
+    VAD_FIELD_MAP.forEach(([id]) => {
+        const numEl = document.getElementById(id);
+        const rangeEl = document.getElementById(id + 'Range');
+        if (rangeEl && numEl) {
+            rangeEl.addEventListener('input', () => {
+                numEl.value = rangeEl.value;
+                updateVadPresetHighlight();
+            });
+            numEl.addEventListener('input', () => {
+                syncVadRangesFromNumbers();
+            });
+        }
+    });
+
+    // Fine-tune - / + buttons
+    document.querySelectorAll('.slider-step-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const targetId = btn.dataset.target;
+            const dir = Number(btn.dataset.dir) || 0;
+            const numEl = document.getElementById(targetId);
+            if (!numEl) return;
+
+            const step = Number(numEl.step) || 1;
+            const min = numEl.min !== '' ? Number(numEl.min) : -Infinity;
+            const max = numEl.max !== '' ? Number(numEl.max) : Infinity;
+            const cur = Number(numEl.value) || 0;
+            const decimals = (String(step).split('.')[1] || '').length;
+            const next = Math.min(max, Math.max(min, Number((cur + dir * step).toFixed(decimals))));
+            numEl.value = next;
+            syncVadRangesFromNumbers();
+        });
+    });
 
     clearApiKeyBtn.addEventListener('click', () => {
         sfApiKey.value = '';

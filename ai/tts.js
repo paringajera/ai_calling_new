@@ -25,13 +25,13 @@ const PROVIDERS = { google, cartesia, sarvam };
  * @param {string} [forceLang]
  * @returns {Promise<Buffer>} raw MULAW audio buffer (8kHz)
  */
-function synthesizeSpeech(text, forceLang = null) {
+function synthesizeSpeech(text, forceLang = null, onChunk = null) {
     const providerName = (process.env.TTS_PROVIDER || 'google').toLowerCase();
     const provider = PROVIDERS[providerName];
     if (!provider) {
         throw new Error(`Unknown TTS_PROVIDER "${providerName}" — expected one of: ${Object.keys(PROVIDERS).join(', ')}`);
     }
-    return provider.synthesizeSpeech(text, forceLang);
+    return provider.synthesizeSpeech(text, forceLang, onChunk);
 }
 
 // Google-specific language-detection helper, re-exported for backward

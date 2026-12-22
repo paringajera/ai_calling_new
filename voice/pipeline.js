@@ -12,6 +12,7 @@ const { base64MulawToPcm16 } = require('./mulaw');
 const { transcribeAudio } = require('../ai/stt');
 const { synthesizeSpeech } = require('../ai/tts');
 const { CallSession } = require('../ai/agent');
+const appConfig = require('../config/appConfig');
 
 // Barge-in requires a stronger, sustained signal than normal turn-taking VAD
 // so brief line noise/echo can't false-trigger an interruption of the bot's
@@ -62,6 +63,7 @@ class VoicePipeline {
         this.isBotSpeaking = false;
         this._playbackTimer = null;
         this._playbackQueue = [];
+        this._streamRemainder = Buffer.alloc(0);
         this._streamFinished = true; // true = no more sentences pending synthesis for the current turn
         this._bargeInStreak = 0;
         this._turnId = 0; // monotonic turn counter — lets a stale, overlapping turn detect it's been superseded
@@ -81,13 +83,14 @@ class VoicePipeline {
             }
         );
 
-        // Initialize VAD with speech-end callback
-        // 900ms silence duration gives callers natural pause time to speak numbers
-        // without getting abruptly cut off after 400ms.
+        // Initialize VAD with speech-end callback reading live config values
+        const vadCfg = appConfig.getConfig().vad;
         this.vad = new VoiceActivityDetector(
             {
-                silenceThreshold: 200,
-                silenceDurationMs: 700,
+                silenceThreshold: vadCfg.silenceThreshold,
+                silenceDurationMs: vadCfg.silenceMs,
+                noiseMargin: vadCfg.noiseMargin,
+                confirmChunks: vadCfg.confirmChunks,
                 maxRecordingMs: 30000
             },
             (pcm16Buffer) => this._onSpeechDetected(pcm16Buffer),
@@ -139,9 +142,13 @@ class VoicePipeline {
      */
     _checkBargeIn(base64Payload) {
         if (this._pendingTransfer || this._transferred) return;
+        const vadCfg = appConfig.getConfig().vad;
         const pcm16 = base64MulawToPcm16(base64Payload);
         const rms = calculateRms(pcm16);
-        const effectiveThreshold = Math.max(BARGE_IN_RMS_THRESHOLD, this.vad.noiseFloor * BARGE_IN_NOISE_MARGIN);
+        const effectiveThreshold = Math.max(
+            vadCfg.bargeInRmsThreshold || BARGE_IN_RMS_THRESHOLD,
+            this.vad.noiseFloor * (vadCfg.bargeInNoiseMargin || BARGE_IN_NOISE_MARGIN)
+        );
 
         if (rms <= effectiveThreshold) {
             this._bargeInStreak = 0;
@@ -149,7 +156,7 @@ class VoicePipeline {
         }
 
         this._bargeInStreak++;
-        if (this._bargeInStreak < BARGE_IN_CONFIRM_CHUNKS) return;
+        if (this._bargeInStreak < (vadCfg.bargeInConfirmChunks || BARGE_IN_CONFIRM_CHUNKS)) return;
 
         console.log(`[PIPELINE:${this.callInfo.callSid}] Barge-in confirmed — stopping to listen`);
         this._bargeInStreak = 0;
@@ -225,7 +232,8 @@ class VoicePipeline {
             console.log(`[PIPELINE:${this.callInfo.callSid}] STT → Transcribing ${durationMs}ms (peak=${peak}, gain=${gain.toFixed(1)}x, provider=${process.env.STT_PROVIDER || 'auto'})...`);
 
             // 2. Transcribe with configured STT provider (Sarvam / Groq Whisper)
-            const sttStart = Date.now();
+            const turnStart = Date.now();
+            const sttStart = turnStart;
             let userText = '';
             try {
                 userText = await transcribeAudio(wavBuffer, 'audio/wav', 'hi');
@@ -234,7 +242,8 @@ class VoicePipeline {
                 this._endTurnIfCurrent(myTurn);
                 return;
             }
-            console.log(`[PIPELINE:${this.callInfo.callSid}] STT raw (${Date.now() - sttStart}ms) → "${userText}"`);
+            const sttMs = Date.now() - sttStart;
+            console.log(`[PIPELINE:${this.callInfo.callSid}] STT raw (${sttMs}ms) → "${userText}"`);
 
             // A barge-in (or another completed turn) may have superseded us
             // while STT was in flight — drop this turn rather than act on it.
@@ -253,7 +262,7 @@ class VoicePipeline {
             if (this.onTranscript) this.onTranscript('user', userText);
 
             // 3-5. LLM response → TTS → stream audio back
-            await this._respondAndSpeak(userText, myTurn);
+            await this._respondAndSpeak(userText, myTurn, { turnStart, sttMs });
 
         } catch (err) {
             console.error(`[PIPELINE:${this.callInfo.callSid}] Unexpected error:`, err);
@@ -267,8 +276,9 @@ class VoicePipeline {
      * @param {string} userText
      * @param {number} myTurn - turn id from _beginTurn(), used to detect staleness
      */
-    async _respondAndSpeak(userText, myTurn) {
+    async _respondAndSpeak(userText, myTurn, metrics = null) {
         // Get LLM response (with tool calls if needed)
+        const llmStart = Date.now();
         console.log(`[PIPELINE:${this.callInfo.callSid}] LLM → Processing...`);
         let assistantText = '';
         try {
@@ -280,6 +290,7 @@ class VoicePipeline {
             this._endTurnIfCurrent(myTurn);
             return;
         }
+        const llmMs = Date.now() - llmStart;
 
         // Superseded while the LLM call was in flight — a newer turn already
         // owns isBotSpeaking, so don't touch it and don't speak this reply.
@@ -290,25 +301,37 @@ class VoicePipeline {
             return;
         }
 
-        console.log(`[PIPELINE:${this.callInfo.callSid}] LLM → "${assistantText}"`);
+        console.log(`[PIPELINE:${this.callInfo.callSid}] LLM (${llmMs}ms) → "${assistantText}"`);
         if (this.onTranscript) this.onTranscript('assistant', assistantText);
 
-        // TTS → synthesize and play sentence-by-sentence. Playback starts as
-        // soon as the FIRST sentence is ready instead of waiting for the
-        // entire (often multi-sentence) reply to finish synthesizing — see
-        // splitIntoSentences() for why this matters.
+        // TTS → synthesize and stream sentence-by-sentence. Providers that
+        // support streaming (Cartesia) emit raw μ-law chunks via onChunk so
+        // playback starts on the first frame (~150-250ms TTFB) instead of
+        // waiting for the entire sentence download.
         const sentences = splitIntoSentences(assistantText);
         console.log(`[PIPELINE:${this.callInfo.callSid}] TTS → Synthesizing ${sentences.length} sentence(s)...`);
 
+        const ttsStart = Date.now();
+        let ttsTtfbMs = null;
         let started = false;
         for (const sentence of sentences) {
             // Superseded (barge-in, or a newer turn) — stop synthesizing further
             // sentences rather than continuing to burn API calls for nothing.
             if (this._isStale(myTurn)) return;
 
+            let streamedAny = false;
             let mulawBuffer;
             try {
-                mulawBuffer = await synthesizeSpeech(sentence);
+                mulawBuffer = await synthesizeSpeech(sentence, null, (chunk) => {
+                    if (this._isStale(myTurn) || !chunk || chunk.length === 0) return;
+                    streamedAny = true;
+                    if (!started) {
+                        ttsTtfbMs = Date.now() - ttsStart;
+                        this._beginStream();
+                        started = true;
+                    }
+                    this._queueStreamChunk(chunk);
+                });
             } catch (ttsErr) {
                 console.error(`[PIPELINE:${this.callInfo.callSid}] TTS error on a sentence:`, ttsErr.message);
                 continue; // skip this sentence, keep going rather than losing the whole reply
@@ -316,15 +339,23 @@ class VoicePipeline {
 
             if (this._isStale(myTurn)) return;
 
-            if (!started) {
-                this._beginStream();
-                started = true;
+            // Non-streaming providers (Google / Sarvam) return the full buffer without calling onChunk
+            if (!streamedAny && mulawBuffer && mulawBuffer.length > 0) {
+                if (!started) {
+                    ttsTtfbMs = Date.now() - ttsStart;
+                    this._beginStream();
+                    started = true;
+                }
+                this._queueStreamChunk(mulawBuffer);
             }
-            this._queueAudio(mulawBuffer);
         }
 
         if (started) {
+            this._flushStreamRemainder();
             this._finishStream();
+            const totalMs = metrics && metrics.turnStart ? Date.now() - metrics.turnStart : null;
+            const sttLabel = metrics && metrics.sttMs !== undefined ? `STT=${metrics.sttMs}ms | ` : '';
+            console.log(`[PIPELINE:${this.callInfo.callSid}] TIMING → ${sttLabel}LLM=${llmMs}ms | TTS_TTFB=${ttsTtfbMs ?? 'n/a'}ms${totalMs !== null ? ` | TOTAL_TO_FIRST_AUDIO=${sttMsPlus(metrics.sttMs, llmMs, ttsTtfbMs)}ms` : ''}`);
         } else {
             // Every sentence failed to synthesize — nothing got said this turn.
             this._endTurnIfCurrent(myTurn);
@@ -421,13 +452,40 @@ class VoicePipeline {
     }
 
     /**
+     * Queue an arbitrarily-sized streamed μ-law chunk while preserving exact
+     * 160-byte (20ms @ 8kHz) telephony frame alignment across chunk boundaries.
+     * @param {Buffer} chunk
+     */
+    _queueStreamChunk(chunk) {
+        const combined = this._streamRemainder.length > 0
+            ? Buffer.concat([this._streamRemainder, chunk])
+            : chunk;
+        const fullBytes = Math.floor(combined.length / FRAME_BYTES) * FRAME_BYTES;
+        for (let offset = 0; offset < fullBytes; offset += FRAME_BYTES) {
+            this._playbackQueue.push(combined.subarray(offset, offset + FRAME_BYTES));
+        }
+        this._streamRemainder = fullBytes < combined.length
+            ? Buffer.from(combined.subarray(fullBytes))
+            : Buffer.alloc(0);
+    }
+
+    /**
+     * Pad and flush any leftover (<160 bytes) μ-law tail with silence (0xFF).
+     */
+    _flushStreamRemainder() {
+        if (this._streamRemainder.length === 0) return;
+        const padded = Buffer.alloc(FRAME_BYTES, 0xFF);
+        this._streamRemainder.copy(padded);
+        this._playbackQueue.push(padded);
+        this._streamRemainder = Buffer.alloc(0);
+    }
+
+    /**
      * Append a synthesized sentence's audio to the currently-streaming queue.
      * @param {Buffer} mulawBuffer
      */
     _queueAudio(mulawBuffer) {
-        for (let offset = 0; offset < mulawBuffer.length; offset += FRAME_BYTES) {
-            this._playbackQueue.push(mulawBuffer.subarray(offset, offset + FRAME_BYTES));
-        }
+        this._queueStreamChunk(mulawBuffer);
     }
 
     /**
@@ -447,6 +505,7 @@ class VoicePipeline {
             this._playbackTimer = null;
         }
         this._playbackQueue = [];
+        this._streamRemainder = Buffer.alloc(0);
         this._streamFinished = true;
         this.isBotSpeaking = false;
     }
@@ -492,6 +551,10 @@ class VoicePipeline {
             myTurn
         );
     }
+}
+
+function sttMsPlus(sttMs, llmMs, ttsTtfbMs) {
+    return (Number(sttMs) || 0) + (Number(llmMs) || 0) + (Number(ttsTtfbMs) || 0);
 }
 
 /**

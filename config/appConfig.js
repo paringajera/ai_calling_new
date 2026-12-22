@@ -28,7 +28,14 @@ const ENV_DEFAULTS = {
     CARTESIA_LANGUAGE: process.env.CARTESIA_LANGUAGE || 'hi',
     SARVAM_SPEAKER: process.env.SARVAM_SPEAKER || 'shubh',
     SARVAM_LANGUAGE_CODE: process.env.SARVAM_LANGUAGE_CODE || 'hi-IN',
-    SARVAM_PACE: process.env.SARVAM_PACE || '1'
+    SARVAM_PACE: process.env.SARVAM_PACE || '1',
+    VAD_SILENCE_MS: process.env.VAD_SILENCE_MS || '450',
+    VAD_SILENCE_THRESHOLD: process.env.VAD_SILENCE_THRESHOLD || '200',
+    VAD_NOISE_MARGIN: process.env.VAD_NOISE_MARGIN || '2.5',
+    VAD_CONFIRM_CHUNKS: process.env.VAD_CONFIRM_CHUNKS || '3',
+    BARGE_IN_RMS_THRESHOLD: process.env.BARGE_IN_RMS_THRESHOLD || '500',
+    BARGE_IN_NOISE_MARGIN: process.env.BARGE_IN_NOISE_MARGIN || '3.0',
+    BARGE_IN_CONFIRM_CHUNKS: process.env.BARGE_IN_CONFIRM_CHUNKS || '3'
 };
 
 function getDefaults() {
@@ -69,6 +76,15 @@ function getDefaults() {
             sarvamSpeaker: ENV_DEFAULTS.SARVAM_SPEAKER,
             sarvamLanguageCode: ENV_DEFAULTS.SARVAM_LANGUAGE_CODE,
             sarvamPace: Number(ENV_DEFAULTS.SARVAM_PACE) || 1
+        },
+        vad: {
+            silenceMs: clampNumber(ENV_DEFAULTS.VAD_SILENCE_MS, 450, 200, 3000),
+            silenceThreshold: clampNumber(ENV_DEFAULTS.VAD_SILENCE_THRESHOLD, 200, 50, 3000),
+            noiseMargin: clampNumber(ENV_DEFAULTS.VAD_NOISE_MARGIN, 2.5, 1.0, 8.0),
+            confirmChunks: clampNumber(ENV_DEFAULTS.VAD_CONFIRM_CHUNKS, 3, 1, 10),
+            bargeInRmsThreshold: clampNumber(ENV_DEFAULTS.BARGE_IN_RMS_THRESHOLD, 500, 100, 5000),
+            bargeInNoiseMargin: clampNumber(ENV_DEFAULTS.BARGE_IN_NOISE_MARGIN, 3.0, 1.0, 8.0),
+            bargeInConfirmChunks: clampNumber(ENV_DEFAULTS.BARGE_IN_CONFIRM_CHUNKS, 3, 1, 10)
         }
     };
 }
@@ -87,6 +103,9 @@ function mergeConfig(base, stored = {}) {
     if (stored.voice && typeof stored.voice === 'object') {
         out.voice = { ...out.voice, ...stored.voice };
     }
+    if (stored.vad && typeof stored.vad === 'object') {
+        out.vad = { ...out.vad, ...stored.vad };
+    }
     return out;
 }
 
@@ -104,6 +123,14 @@ function applyToEnv(cfg) {
     process.env.SARVAM_SPEAKER = cfg.voice.sarvamSpeaker || ENV_DEFAULTS.SARVAM_SPEAKER;
     process.env.SARVAM_LANGUAGE_CODE = cfg.voice.sarvamLanguageCode || ENV_DEFAULTS.SARVAM_LANGUAGE_CODE;
     process.env.SARVAM_PACE = String(cfg.voice.sarvamPace || ENV_DEFAULTS.SARVAM_PACE || 1);
+
+    process.env.VAD_SILENCE_MS = String(cfg.vad.silenceMs ?? ENV_DEFAULTS.VAD_SILENCE_MS);
+    process.env.VAD_SILENCE_THRESHOLD = String(cfg.vad.silenceThreshold ?? ENV_DEFAULTS.VAD_SILENCE_THRESHOLD);
+    process.env.VAD_NOISE_MARGIN = String(cfg.vad.noiseMargin ?? ENV_DEFAULTS.VAD_NOISE_MARGIN);
+    process.env.VAD_CONFIRM_CHUNKS = String(cfg.vad.confirmChunks ?? ENV_DEFAULTS.VAD_CONFIRM_CHUNKS);
+    process.env.BARGE_IN_RMS_THRESHOLD = String(cfg.vad.bargeInRmsThreshold ?? ENV_DEFAULTS.BARGE_IN_RMS_THRESHOLD);
+    process.env.BARGE_IN_NOISE_MARGIN = String(cfg.vad.bargeInNoiseMargin ?? ENV_DEFAULTS.BARGE_IN_NOISE_MARGIN);
+    process.env.BARGE_IN_CONFIRM_CHUNKS = String(cfg.vad.bargeInConfirmChunks ?? ENV_DEFAULTS.BARGE_IN_CONFIRM_CHUNKS);
 }
 
 let cachedConfig = null;
@@ -151,7 +178,8 @@ function getPublicConfig() {
             hasToken: Boolean(effectiveToken),
             tokenMasked: maskSecret(effectiveToken)
         },
-        voice: { ...cfg.voice }
+        voice: { ...cfg.voice },
+        vad: { ...cfg.vad }
     };
 }
 
@@ -249,6 +277,17 @@ function saveConfig(incoming = {}) {
         if (vc.sarvamSpeaker !== undefined) next.voice.sarvamSpeaker = String(vc.sarvamSpeaker).trim() || 'shubh';
         if (vc.sarvamLanguageCode !== undefined) next.voice.sarvamLanguageCode = String(vc.sarvamLanguageCode).trim() || 'hi-IN';
         if (vc.sarvamPace !== undefined) next.voice.sarvamPace = clampNumber(vc.sarvamPace, 1, 0.5, 2);
+    }
+
+    if (incoming.vad && typeof incoming.vad === 'object') {
+        const vd = incoming.vad;
+        if (vd.silenceMs !== undefined) next.vad.silenceMs = Math.round(clampNumber(vd.silenceMs, 450, 200, 3000));
+        if (vd.silenceThreshold !== undefined) next.vad.silenceThreshold = Math.round(clampNumber(vd.silenceThreshold, 200, 50, 3000));
+        if (vd.noiseMargin !== undefined) next.vad.noiseMargin = clampNumber(vd.noiseMargin, 2.5, 1.0, 8.0);
+        if (vd.confirmChunks !== undefined) next.vad.confirmChunks = Math.round(clampNumber(vd.confirmChunks, 3, 1, 10));
+        if (vd.bargeInRmsThreshold !== undefined) next.vad.bargeInRmsThreshold = Math.round(clampNumber(vd.bargeInRmsThreshold, 500, 100, 5000));
+        if (vd.bargeInNoiseMargin !== undefined) next.vad.bargeInNoiseMargin = clampNumber(vd.bargeInNoiseMargin, 3.0, 1.0, 8.0);
+        if (vd.bargeInConfirmChunks !== undefined) next.vad.bargeInConfirmChunks = Math.round(clampNumber(vd.bargeInConfirmChunks, 3, 1, 10));
     }
 
     const dir = path.dirname(CONFIG_PATH);

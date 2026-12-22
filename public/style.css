@@ -1601,3 +1601,137 @@ canvas {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
 }
+
+/* ======================================================
+   API Documentation Styles
+   ====================================================== */
+.endpoint-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1rem;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.86rem;
+    color: var(--text-heading);
+    word-break: break-all;
+}
+
+.http-method-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.62rem;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    flex-shrink: 0;
+}
+
+.http-method-pill.get {
+    background: rgba(16, 185, 129, 0.16);
+    color: #10b981;
+    border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.http-method-pill.post {
+    background: rgba(59, 130, 246, 0.16);
+    color: #3b82f6;
+    border: 1px solid rgba(59, 130, 246, 0.32);
+}
+
+.docs-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.docs-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+}
+
+.docs-table th,
+.docs-table td {
+    text-align: left;
+    padding: 0.75rem 0.95rem;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: top;
+}
+
+.docs-table th {
+    background: var(--bg-table-head);
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.docs-table tr:last-child td {
+    border-bottom: none;
+}
+
+.docs-code-wrap {
+    position: relative;
+}
+
+.docs-code {
+    margin: 0;
+    background: var(--bg-terminal);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+    border-radius: var(--radius-md);
+    padding: 0.95rem 4.5rem 0.95rem 1rem;
+    color: var(--text-terminal);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.79rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+}
+
+.copy-btn {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    padding: 0.28rem 0.62rem;
+    font-size: 0.72rem;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    cursor: pointer;
+    font-family: var(--font-family);
+    transition: background 0.15s ease;
+}
+
+.copy-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+}
+
+.req-tag {
+    display: inline-block;
+    padding: 0.1rem 0.42rem;
+    border-radius: 4px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: rgba(239, 68, 68, 0.14);
+    color: var(--accent-red);
+}
+
+.opt-tag {
+    display: inline-block;
+    padding: 0.1rem 0.42rem;
+    border-radius: 4px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-secondary);
+}

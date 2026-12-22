@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Documentation — CWL AI Admin</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="admin-shell">
+        <!-- Left Admin Sidebar -->
+        <aside class="admin-sidebar">
+            <div class="sidebar-brand">
+                <div class="logo-icon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                </div>
+                <div>
+                    <div class="brand-title">CWL Voice AI</div>
+                    <div class="brand-sub">Admin Console</div>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <div class="nav-section-title">Operations</div>
+                <a class="nav-item" href="index.html">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    </svg>
+                    Live Dashboard
+                </a>
+                <a class="nav-item" href="control-panel.html">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                        <polyline points="14 2 14 8 20 8" />
+                        <line x1="16" y1="13" x2="8" y2="13" />
+                        <line x1="16" y1="17" x2="8" y2="17" />
+                    </svg>
+                    Call History
+                </a>
+
+                <div class="nav-section-title">Setup</div>
+                <a class="nav-item" href="index.html#toolsSection">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                    </svg>
+                    AI Tools
+                </a>
+                <a class="nav-item" href="configuration.html">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3" />
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                    </svg>
+                    Configuration
+                </a>
+                <a class="nav-item active" href="api-docs.html">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="16 18 22 12 16 6" />
+                        <polyline points="8 6 2 12 8 18" />
+                    </svg>
+                    API Documentation
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="admin-avatar">A</div>
+                <div class="admin-user-meta">
+                    <div class="admin-user-name">Administrator</div>
+                    <div class="admin-user-role">Voice Ops Console</div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="admin-main">
+            <header class="admin-topbar">
+                <div class="topbar-title-group">
+                    <h1>API Documentation</h1>
+                    <p class="subtitle">Ready-to-use endpoints, parameters, examples &amp; live URL builder for outbound calling</p>
+                </div>
+                <div class="topbar-actions">
+                    <button type="button" id="themeToggleBtn" class="btn btn-secondary btn-sm"></button>
+                    <a class="btn btn-secondary btn-sm" href="configuration.html">Configuration</a>
+                    <button id="logoutBtn" class="btn btn-secondary btn-sm">Logout</button>
+                </div>
+            </header>
+
+            <main class="admin-content">
+                <!-- 1. Outbound Calling API -->
+                <section class="card" style="display: flex; flex-direction: column; gap: 1.1rem;">
+                    <div class="card-header" style="margin-bottom: 0;">
+                        <div class="card-title-wrap">
+                            <h2>1. Outbound Click-to-Call API</h2>
+                        </div>
+                        <span class="badge active">Public • No Auth</span>
+                    </div>
+                    <p class="mic-hint">
+                        Triggers a live outbound call via Tata Smartflo: rings your configured <code>SMARTFLO_CALLER_ID</code> (Voice AI Bot) first and bridges to <code>customer_number</code> once answered. Callable directly from your CRM, scripts, webhooks, or browser.
+                    </p>
+
+                    <div class="endpoint-banner">
+                        <span class="http-method-pill get">GET</span>
+                        <span id="c2cEndpointUrl">/api/click-to-call?customer_number=9909369456&amp;call_timeout=120</span>
+                    </div>
+
+                    <div class="docs-table-wrap">
+                        <table class="docs-table">
+                            <thead>
+                                <tr>
+                                    <th>Parameter</th>
+                                    <th>Status</th>
+                                    <th>Default / Limit</th>
+                                    <th>Description</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>customer_number</code></td>
+                                    <td><span class="req-tag">Required</span></td>
+                                    <td>7–15 digits</td>
+                                    <td>Customer phone number (digits only; leading <code>+</code> is stripped automatically). Example: <code>919909369456</code> or <code>9909369456</code>.</td>
+                                </tr>
+                                <tr>
+                                    <td><code>call_timeout</code></td>
+                                    <td><span class="opt-tag">Optional</span></td>
+                                    <td><code>120</code> (1–3600)</td>
+                                    <td>Maximum total call duration in seconds.</td>
+                                </tr>
+                                <tr>
+                                    <td><code>data</code></td>
+                                    <td><span class="opt-tag">Optional</span></td>
+                                    <td>Max <code>4000</code> chars</td>
+                                    <td>Custom per-call context injected into the AI's system prompt only for this call (e.g. customer name, invoice info, order details).</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Interactive Request Builder -->
+                    <div class="test-tool-box" style="display: flex; flex-direction: column; gap: 0.9rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+                            <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-heading);">Interactive Request Builder</span>
+                            <div style="display: flex; gap: 0.5rem;">
+                                <button type="button" id="builderCopyUrlBtn" class="btn btn-secondary btn-sm">Copy URL</button>
+                                <button type="button" id="builderTestCallBtn" class="btn btn-primary btn-sm">Trigger Call</button>
+                            </div>
+                        </div>
+                        <div class="form-grid-3">
+                            <div class="form-group">
+                                <label class="form-label" for="builderNumber">Customer Number</label>
+                                <input type="text" id="builderNumber" class="form-input monospace" value="9909369456" placeholder="919909369456">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="builderTimeout">Call Timeout (sec)</label>
+                                <input type="number" id="builderTimeout" class="form-input" value="180" min="1" max="3600">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="builderData">Custom Context (<code>data</code>)</label>
+                                <input type="text" id="builderData" class="form-input" placeholder="e.g. Customer: Parin, Due: 5000">
+                            </div>
+                        </div>
+                        <div class="docs-code-wrap">
+                            <pre class="docs-code" id="builderCurlCode"></pre>
+                            <button type="button" class="copy-btn" data-copy-target="builderCurlCode">Copy</button>
+                        </div>
+                        <pre id="builderTestResult" class="test-result-box" style="display: none;"></pre>
+                    </div>
+
+                    <!-- Code Examples -->
+                    <div class="config-grid">
+                        <div class="form-group">
+                            <label class="form-label">JavaScript (<code>fetch</code>)</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="jsExampleCode"></pre>
+                                <button type="button" class="copy-btn" data-copy-target="jsExampleCode">Copy</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Python (<code>requests</code>)</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="pyExampleCode"></pre>
+                                <button type="button" class="copy-btn" data-copy-target="pyExampleCode">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="config-grid">
+                        <div class="form-group">
+                            <label class="form-label">Success Response (<code>200 OK</code>)</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="c2cOkResp">{
+  "success": true,
+  "result": {
+    "success": true,
+    "message": "Originate successfully queued",
+    "ref_id": "01a21bdb-8f2f-70fd-aff3-869ac2a35736"
+  }
+}</pre>
+                                <button type="button" class="copy-btn" data-copy-target="c2cOkResp">Copy</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Error Responses (<code>400</code> / <code>502</code>)</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="c2cErrResp">// 400 Bad Request (invalid/missing param)
+{
+  "success": false,
+  "error": "customer_number is required"
+}
+
+// 502 Bad Gateway (Smartflo API error)
+{
+  "success": false,
+  "error": "Smartflo API error ..."
+}</pre>
+                                <button type="button" class="copy-btn" data-copy-target="c2cErrResp">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 2. Latest Call History API -->
+                <section class="card" style="display: flex; flex-direction: column; gap: 1rem;">
+                    <div class="card-header" style="margin-bottom: 0;">
+                        <h2>2. Latest Call History API</h2>
+                        <span class="badge active">Public • No Auth</span>
+                    </div>
+                    <p class="mic-hint">
+                        Fetch call logs &amp; transcripts as JSON. If <code>date</code> is omitted or invalid, returns the most recent day with recorded calls.
+                    </p>
+                    <div class="endpoint-banner">
+                        <span class="http-method-pill get">GET</span>
+                        <span id="historyEndpointUrl">/api/call-history/latest?date=YYYY-MM-DD</span>
+                    </div>
+                    <div class="config-grid">
+                        <div class="form-group">
+                            <label class="form-label">cURL Example</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="historyCurlCode"></pre>
+                                <button type="button" class="copy-btn" data-copy-target="historyCurlCode">Copy</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Response (<code>200 OK</code>)</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="historyOkResp">{
+  "success": true,
+  "date": "2026-12-22",
+  "calls": [
+    {
+      "from": "919909369456",
+      "to": "+919228174790",
+      "streamSid": "...",
+      "callSid": "...",
+      "startTime": "10:45:12",
+      "duration": "00:54",
+      "conversation": "Bot: ...\nCaller: ..."
+    }
+  ]
+}</pre>
+                                <button type="button" class="copy-btn" data-copy-target="historyOkResp">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 3. Incoming Caller Lookup API Contract -->
+                <section class="card" style="display: flex; flex-direction: column; gap: 1rem;">
+                    <div class="card-header" style="margin-bottom: 0;">
+                        <h2>3. Caller Lookup API Format (Your External API)</h2>
+                        <span class="badge badge-outline">Configurable</span>
+                    </div>
+                    <p class="mic-hint">
+                        When a call connects, this server calls the URL configured in <a href="configuration.html" style="color: var(--accent-blue); text-decoration: none;">Configuration → Caller Lookup</a> and keeps the returned <code>name</code> and CS transfer <code>number</code> isolated to that call.
+                    </p>
+                    <div class="config-grid">
+                        <div class="form-group">
+                            <label class="form-label">Default Request Sent by Server</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="lookupReqCode">GET https://matsyafinancial.com/api/user-details?mobile_number=919876543210
+Accept: application/json</pre>
+                                <button type="button" class="copy-btn" data-copy-target="lookupReqCode">Copy</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Expected JSON Response</label>
+                            <div class="docs-code-wrap">
+                                <pre class="docs-code" id="lookupRespCode">{
+  "name": "Parin Gajera",
+  "number": "1800221945"
+}</pre>
+                                <button type="button" class="copy-btn" data-copy-target="lookupRespCode">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const origin = window.location.origin;
+            const c2cEndpointUrl = document.getElementById('c2cEndpointUrl');
+            const historyEndpointUrl = document.getElementById('historyEndpointUrl');
+            const builderNumber = document.getElementById('builderNumber');
+            const builderTimeout = document.getElementById('builderTimeout');
+            const builderData = document.getElementById('builderData');
+            const builderCurlCode = document.getElementById('builderCurlCode');
+            const jsExampleCode = document.getElementById('jsExampleCode');
+            const pyExampleCode = document.getElementById('pyExampleCode');
+            const historyCurlCode = document.getElementById('historyCurlCode');
+            const builderCopyUrlBtn = document.getElementById('builderCopyUrlBtn');
+            const builderTestCallBtn = document.getElementById('builderTestCallBtn');
+            const builderTestResult = document.getElementById('builderTestResult');
+
+            function buildUrl() {
+                const params = new URLSearchParams();
+                const num = (builderNumber.value || '').trim() || '9909369456';
+                params.set('customer_number', num);
+                const timeout = (builderTimeout.value || '').trim();
+                if (timeout) params.set('call_timeout', timeout);
+                const data = (builderData.value || '').trim();
+                if (data) params.set('data', data);
+                return `${origin}/api/click-to-call?${params.toString()}`;
+            }
+
+            function refreshSnippets() {
+                const fullUrl = buildUrl();
+                c2cEndpointUrl.textContent = fullUrl;
+                historyEndpointUrl.textContent = `${origin}/api/call-history/latest?date=YYYY-MM-DD`;
+
+                builderCurlCode.textContent = `curl -X GET "${fullUrl}"`;
+                jsExampleCode.textContent = `const res = await fetch("${fullUrl}");\nconst data = await res.json();\nconsole.log(data);`;
+                pyExampleCode.textContent = `import requests\n\nres = requests.get("${fullUrl}")\nprint(res.json())`;
+                historyCurlCode.textContent = `curl -X GET "${origin}/api/call-history/latest"`;
+            }
+
+            [builderNumber, builderTimeout, builderData].forEach(el => {
+                el.addEventListener('input', refreshSnippets);
+            });
+            refreshSnippets();
+
+            async function copyText(text, btn) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    const old = btn.textContent;
+                    btn.textContent = 'Copied!';
+                    setTimeout(() => { btn.textContent = old; }, 1600);
+                } catch (err) {
+                    alert('Copy failed: ' + err.message);
+                }
+            }
+
+            builderCopyUrlBtn.addEventListener('click', () => copyText(buildUrl(), builderCopyUrlBtn));
+
+            document.querySelectorAll('.copy-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const target = document.getElementById(btn.dataset.copyTarget);
+                    if (target) copyText(target.textContent, btn);
+                });
+            });
+
+            builderTestCallBtn.addEventListener('click', async () => {
+                const url = buildUrl();
+                const num = (builderNumber.value || '').trim();
+                if (!num) return alert('Please enter a customer number.');
+                if (!confirm(`Trigger a real outbound call to ${num}?`)) return;
+
+                builderTestCallBtn.disabled = true;
+                builderTestResult.style.display = 'block';
+                builderTestResult.textContent = `Calling ${url}...`;
+                try {
+                    const res = await fetch(url);
+                    const data = await res.json();
+                    builderTestResult.textContent = JSON.stringify(data, null, 2);
+                } catch (err) {
+                    builderTestResult.textContent = 'Error: ' + err.message;
+                } finally {
+                    builderTestCallBtn.disabled = false;
+                }
+            });
+
+            document.getElementById('logoutBtn').addEventListener('click', async () => {
+                try {
+                    await fetch('/api/logout', { method: 'POST' });
+                } catch (err) {
+                    console.error('[LOGOUT] Failed:', err);
+                }
+                window.location.href = 'login.html';
+            });
+        });
+    </script>
+</body>
+
+</html>

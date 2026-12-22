@@ -414,7 +414,7 @@ async function handleLatestCallHistory(req, res, parsedUrl) {
     }
 }
 
-const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html', '/configuration.html']);
+const PROTECTED_PAGES = new Set(['/', '/index.html', '/control-panel.html', '/configuration.html', '/api-docs.html']);
 // Callable from outside the project (scripts, other services, webhooks) with
 // no login — deliberately excluded from the session-cookie gate below.
 const PUBLIC_API_PATHS = new Set(['/api/click-to-call', '/api/call-history/latest']);

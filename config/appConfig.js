@@ -40,26 +40,13 @@ const ENV_DEFAULTS = {
 
 function getDefaults() {
     return {
-        callerLookup: {
-            enabled: true,
-            url: (process.env.USER_DETAILS_API_URL || 'https://matsyafinancial.com/api/user-details').trim(),
-            method: 'GET',
-            paramName: 'mobile_number',
-            numberFormat: 'with_91',
-            nameField: 'name',
-            numberField: 'number',
-            headersJson: '{}',
-            timeoutMs: 4000
-        },
         csBridge: {
             enabled: true,
-            fallbackNumber: '',
-            useFallbackIfMissing: false,
             ringTimeoutSec: 35,
             callTimeoutSec: 300,
             waitTimeoutMs: 45000,
             autoHangupPeer: true,
-            triggerHint: 'If the caller asks to talk to CS, customer support, or a human agent/representative, immediately call the `transfer_to_support` tool to connect them to the CS Transfer Number above. Do not ask the caller for the support number.'
+            triggerHint: 'After tracking a shipment with `track_shipment`, if the caller asks to talk to CS, customer support, customer care, or a human agent, immediately call `transfer_to_support` (uses CSE_Mobile from the tracked shipment). Never ask the caller for the support number and never read the phone number aloud.'
         },
         smartflo: {
             callerId: ENV_DEFAULTS.SMARTFLO_CALLER_ID,
@@ -91,9 +78,6 @@ function getDefaults() {
 
 function mergeConfig(base, stored = {}) {
     const out = getDefaults();
-    if (stored.callerLookup && typeof stored.callerLookup === 'object') {
-        out.callerLookup = { ...out.callerLookup, ...stored.callerLookup };
-    }
     if (stored.csBridge && typeof stored.csBridge === 'object') {
         out.csBridge = { ...out.csBridge, ...stored.csBridge };
     }
@@ -169,7 +153,6 @@ function getPublicConfig() {
     const effectiveToken = cfg.smartflo.token || ENV_DEFAULTS.SMARTFLO_TOKEN;
 
     return {
-        callerLookup: { ...cfg.callerLookup },
         csBridge: { ...cfg.csBridge },
         smartflo: {
             callerId: cfg.smartflo.callerId || ENV_DEFAULTS.SMARTFLO_CALLER_ID,
@@ -193,49 +176,9 @@ function saveConfig(incoming = {}) {
     const current = loadConfig();
     const next = mergeConfig(getDefaults(), current);
 
-    if (incoming.callerLookup && typeof incoming.callerLookup === 'object') {
-        const cl = incoming.callerLookup;
-        if (cl.enabled !== undefined) next.callerLookup.enabled = Boolean(cl.enabled);
-        if (cl.url !== undefined) {
-            const urlStr = String(cl.url).trim();
-            if (urlStr) {
-                const parsed = new URL(urlStr);
-                if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-                    throw new Error('Caller Lookup URL must start with http:// or https://');
-                }
-                next.callerLookup.url = urlStr;
-            }
-        }
-        if (cl.method !== undefined) {
-            const m = String(cl.method).toUpperCase();
-            if (m === 'GET' || m === 'POST') next.callerLookup.method = m;
-        }
-        if (cl.paramName !== undefined) {
-            const p = String(cl.paramName).trim();
-            if (p) next.callerLookup.paramName = p;
-        }
-        if (cl.numberFormat !== undefined && ['with_91', 'last_10', 'raw'].includes(cl.numberFormat)) {
-            next.callerLookup.numberFormat = cl.numberFormat;
-        }
-        if (cl.nameField !== undefined) next.callerLookup.nameField = String(cl.nameField).trim() || 'name';
-        if (cl.numberField !== undefined) next.callerLookup.numberField = String(cl.numberField).trim() || 'number';
-        if (cl.headersJson !== undefined) {
-            const rawHeaders = String(cl.headersJson).trim() || '{}';
-            JSON.parse(rawHeaders); // validate JSON
-            next.callerLookup.headersJson = rawHeaders;
-        }
-        if (cl.timeoutMs !== undefined) {
-            next.callerLookup.timeoutMs = clampNumber(cl.timeoutMs, 4000, 500, 15000);
-        }
-    }
-
     if (incoming.csBridge && typeof incoming.csBridge === 'object') {
         const cb = incoming.csBridge;
         if (cb.enabled !== undefined) next.csBridge.enabled = Boolean(cb.enabled);
-        if (cb.fallbackNumber !== undefined) {
-            next.csBridge.fallbackNumber = String(cb.fallbackNumber).replace(/[^\d]/g, '');
-        }
-        if (cb.useFallbackIfMissing !== undefined) next.csBridge.useFallbackIfMissing = Boolean(cb.useFallbackIfMissing);
         if (cb.ringTimeoutSec !== undefined) next.csBridge.ringTimeoutSec = clampNumber(cb.ringTimeoutSec, 35, 10, 120);
         if (cb.callTimeoutSec !== undefined) next.csBridge.callTimeoutSec = clampNumber(cb.callTimeoutSec, 300, 30, 3600);
         if (cb.waitTimeoutMs !== undefined) next.csBridge.waitTimeoutMs = clampNumber(cb.waitTimeoutMs, 45000, 10000, 120000);

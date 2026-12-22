@@ -7,22 +7,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const saveAllBottomBtn = document.getElementById('saveAllBottomBtn');
     const savePromptBtn = document.getElementById('savePromptBtn');
 
-    // Caller Lookup inputs
-    const clEnabled = document.getElementById('clEnabled');
-    const clUrl = document.getElementById('clUrl');
-    const clMethod = document.getElementById('clMethod');
-    const clParamName = document.getElementById('clParamName');
-    const clNumberFormat = document.getElementById('clNumberFormat');
-    const clNameField = document.getElementById('clNameField');
-    const clNumberField = document.getElementById('clNumberField');
-    const clTimeoutMs = document.getElementById('clTimeoutMs');
-    const clHeadersJson = document.getElementById('clHeadersJson');
-    const lookupStatusBadge = document.getElementById('lookupStatusBadge');
-
     // CS Bridge inputs
     const cbEnabled = document.getElementById('cbEnabled');
-    const cbFallbackNumber = document.getElementById('cbFallbackNumber');
-    const cbUseFallback = document.getElementById('cbUseFallback');
     const cbRingTimeoutSec = document.getElementById('cbRingTimeoutSec');
     const cbCallTimeoutSec = document.getElementById('cbCallTimeoutSec');
     const cbWaitTimeoutMs = document.getElementById('cbWaitTimeoutMs');
@@ -144,9 +130,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Prompt & Testers
     const systemPromptArea = document.getElementById('systemPromptArea');
     const promptStatusBadge = document.getElementById('promptStatusBadge');
-    const testLookupNumber = document.getElementById('testLookupNumber');
-    const testLookupBtn = document.getElementById('testLookupBtn');
-    const testLookupResult = document.getElementById('testLookupResult');
     const testCallNumber = document.getElementById('testCallNumber');
     const testCallBtn = document.getElementById('testCallBtn');
     const testCallResult = document.getElementById('testCallResult');
@@ -173,29 +156,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateStatusBadges() {
-        lookupStatusBadge.textContent = clEnabled.checked ? 'Enabled' : 'Disabled';
-        lookupStatusBadge.className = `badge ${clEnabled.checked ? 'active' : ''}`;
-
         bridgeStatusBadge.textContent = cbEnabled.checked ? 'Enabled' : 'Disabled';
         bridgeStatusBadge.className = `badge ${cbEnabled.checked ? 'active' : ''}`;
     }
 
     function applyConfigToForm(cfg) {
-        const cl = cfg.callerLookup || {};
-        clEnabled.checked = cl.enabled !== false;
-        clUrl.value = cl.url || '';
-        clMethod.value = cl.method || 'GET';
-        clParamName.value = cl.paramName || 'mobile_number';
-        clNumberFormat.value = cl.numberFormat || 'with_91';
-        clNameField.value = cl.nameField || 'name';
-        clNumberField.value = cl.numberField || 'number';
-        clTimeoutMs.value = cl.timeoutMs || 4000;
-        clHeadersJson.value = cl.headersJson || '{}';
-
         const cb = cfg.csBridge || {};
         cbEnabled.checked = cb.enabled !== false;
-        cbFallbackNumber.value = cb.fallbackNumber || '';
-        cbUseFallback.checked = Boolean(cb.useFallbackIfMissing);
         cbRingTimeoutSec.value = cb.ringTimeoutSec || 35;
         cbCallTimeoutSec.value = cb.callTimeoutSec || 300;
         cbWaitTimeoutMs.value = cb.waitTimeoutMs || 45000;
@@ -243,25 +210,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function collectConfigPayload() {
-        const headersText = clHeadersJson.value.trim() || '{}';
-        JSON.parse(headersText); // validate before sending
-
         return {
-            callerLookup: {
-                enabled: clEnabled.checked,
-                url: clUrl.value.trim(),
-                method: clMethod.value,
-                paramName: clParamName.value.trim(),
-                numberFormat: clNumberFormat.value,
-                nameField: clNameField.value.trim(),
-                numberField: clNumberField.value.trim(),
-                timeoutMs: Number(clTimeoutMs.value) || 4000,
-                headersJson: headersText
-            },
             csBridge: {
                 enabled: cbEnabled.checked,
-                fallbackNumber: cbFallbackNumber.value.trim(),
-                useFallbackIfMissing: cbUseFallback.checked,
                 ringTimeoutSec: Number(cbRingTimeoutSec.value) || 35,
                 callTimeoutSec: Number(cbCallTimeoutSec.value) || 300,
                 waitTimeoutMs: Number(cbWaitTimeoutMs.value) || 45000,
@@ -361,7 +312,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    clEnabled.addEventListener('change', updateStatusBadges);
     cbEnabled.addEventListener('change', updateStatusBadges);
 
     // Preset buttons
@@ -433,36 +383,6 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('System prompt saved!');
         } catch (err) {
             showToast('Prompt save error: ' + err.message, true);
-        }
-    });
-
-    testLookupBtn.addEventListener('click', async () => {
-        const mobileNumber = testLookupNumber.value.trim();
-        if (!mobileNumber) {
-            showToast('Enter a mobile number to test lookup', true);
-            return;
-        }
-        testLookupBtn.disabled = true;
-        testLookupResult.style.display = 'block';
-        testLookupResult.textContent = 'Calling API...';
-
-        try {
-            const payload = collectConfigPayload();
-            const res = await fetch('/api/config/test-caller-lookup', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    mobileNumber,
-                    callerLookup: payload.callerLookup
-                })
-            });
-            if (redirectIfUnauthenticated(res)) return;
-            const data = await res.json();
-            testLookupResult.textContent = JSON.stringify(data, null, 2);
-        } catch (err) {
-            testLookupResult.textContent = 'Error: ' + err.message;
-        } finally {
-            testLookupBtn.disabled = false;
         }
     });
 

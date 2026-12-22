@@ -956,7 +956,50 @@ CRITICAL RULES
  * @param {Object|null} [callerDetails] - Per-call profile fetched on call start
  *   ({ mobileNumber, name, number }). Kept strictly isolated to this single call.
  */
-function getSystemPrompt(extraContext, callerDetails = null) {
+function readFieldCaseInsensitive(obj, fieldName) {
+    if (!obj || typeof obj !== 'object') return '';
+    const target = String(fieldName || '').toLowerCase();
+    const key = Object.keys(obj).find(k => k.toLowerCase() === target);
+    if (!key) return '';
+    const val = obj[key];
+    if (val === null || val === undefined) return '';
+    return String(val).trim();
+}
+
+/**
+ * Extract assigned Customer Support Executive (CSE) contact info from the
+ * raw `track_shipment` API response (e.g. `{ data: [{ DocketNo, CSE_Name, CSE_Mobile }] }`).
+ * Returns null when the response contains no shipment record.
+ */
+function extractCseInfoFromResponse(responseData) {
+    if (!responseData || typeof responseData !== 'object') return null;
+
+    const records = Array.isArray(responseData)
+        ? responseData
+        : Array.isArray(responseData.data)
+            ? responseData.data
+            : Array.isArray(responseData.Data)
+                ? responseData.Data
+                : Array.isArray(responseData.result)
+                    ? responseData.result
+                    : [responseData];
+
+    if (records.length === 0 || !records[0] || typeof records[0] !== 'object') {
+        return null;
+    }
+
+    const rec = records[0];
+    const docketNo = readFieldCaseInsensitive(rec, 'DocketNo');
+    const cseName = readFieldCaseInsensitive(rec, 'CSE_Name');
+    const cseEmail = readFieldCaseInsensitive(rec, 'CSE_Email');
+    const rawMobile = readFieldCaseInsensitive(rec, 'CSE_Mobile');
+    const digitsOnly = rawMobile.replace(/\D/g, '');
+    const cseMobile = digitsOnly.length >= 7 ? digitsOnly : '';
+
+    return { docketNo, cseName, cseMobile, cseEmail };
+}
+
+function getSystemPrompt(extraContext) {
     let base = DEFAULT_SYSTEM_PROMPT;
     try {
         const filePath = path.join(__dirname, '../prompt/system_prompt.txt');
@@ -974,19 +1017,14 @@ function getSystemPrompt(extraContext, callerDetails = null) {
     }
 
     const { csBridge } = appConfig.getConfig();
-    const apiSupportNumber = callerDetails && callerDetails.number ? String(callerDetails.number).trim() : '';
-    const effectiveSupportNumber = apiSupportNumber
-        || (csBridge.useFallbackIfMissing && csBridge.fallbackNumber ? String(csBridge.fallbackNumber).trim() : '');
-
-    if ((callerDetails && (callerDetails.name || callerDetails.number)) || (csBridge.enabled && effectiveSupportNumber)) {
+    if (csBridge.enabled) {
         const lines = [
-            '# CALLER PROFILE & SUPPORT TRANSFER (THIS CALL ONLY)',
-            'Use these details ONLY for this active call:',
-            callerDetails && callerDetails.mobileNumber ? `- Caller Mobile Number: ${callerDetails.mobileNumber}` : '',
-            callerDetails && callerDetails.name ? `- Caller Name: ${callerDetails.name}` : '',
-            (csBridge.enabled && effectiveSupportNumber) ? `- Customer Support (CS) Transfer Number: ${effectiveSupportNumber}` : '',
-            (csBridge.enabled && effectiveSupportNumber && csBridge.triggerHint) ? `- ${csBridge.triggerHint}` : ''
-        ].filter(Boolean);
+            '# CUSTOMER SUPPORT (CS) TRANSFER RULE (STRICT)',
+            '- To connect the caller to Customer Support (CS) / customer care, a shipment MUST be tracked first using `track_shipment` during this call.',
+            '- If the caller asks to talk to CS / customer support BEFORE tracking any shipment, politely ask for their docket or shipment number first.',
+            csBridge.triggerHint ? `- ${csBridge.triggerHint}` : '- After tracking a shipment, when the caller asks to speak with CS / customer support, call `transfer_to_support` immediately (never ask the caller for the support number and never speak the CSE phone number aloud).',
+            '- If `transfer_to_support` reports that no CSE mobile number is available, politely tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"'
+        ];
         sections.push(lines.join('\n'));
     }
 
@@ -1019,7 +1057,7 @@ const BUILT_IN_TOOLS = [
         type: 'function',
         function: {
             name: 'transfer_to_support',
-            description: 'Transfer and connect the active phone call to Customer Support (CS) using the support number fetched for this call. Call this whenever the customer asks to speak to CS, customer support, or a human agent.',
+            description: 'Transfer and connect the active phone call to the assigned Customer Support Executive (CSE_Mobile) from the shipment tracked via `track_shipment` in this call. If no shipment has been tracked yet, ask for the docket number first. Call this whenever the customer asks to speak to CS, customer support, customer care, or a human agent.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -1054,43 +1092,47 @@ class CallSession {
         this.callSid = callSid;
         this.from = fromNumber;
         this.to = toNumber;
-        this.callerDetails = options.callerDetails || null;
+        this.lastTrackedShipment = null; // { docketNo, cseName, cseMobile, cseEmail } — set strictly per call by track_shipment
         this.onTransfer = typeof options.onTransfer === 'function' ? options.onTransfer : null;
         this.createdAt = Date.now();
 
         // Chat history (OpenAI format), starts with the system prompt
         this.history = [
-            { role: 'system', content: getSystemPrompt(extraContext, this.callerDetails) }
+            { role: 'system', content: getSystemPrompt(extraContext) }
         ];
     }
 
     /**
-     * Handle `transfer_to_support` strictly using this call's own callerDetails.
+     * Handle `transfer_to_support` strictly using `CSE_Mobile` obtained from
+     * `track_shipment` during this call.
      * @param {Object} args
      * @returns {Promise<string>}
      */
     async _handleTransferToSupport(args = {}) {
         const { csBridge } = appConfig.getConfig();
         if (!csBridge.enabled) {
-            return 'Customer support call transfer is currently disabled in configuration. Apologize briefly and continue assisting the caller.';
+            return 'Customer support call transfer is currently disabled in configuration. Apologize briefly and tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"';
         }
 
-        const apiNumber = this.callerDetails && this.callerDetails.number
-            ? String(this.callerDetails.number).trim()
-            : '';
-        const supportNumber = apiNumber
-            || (csBridge.useFallbackIfMissing && csBridge.fallbackNumber ? String(csBridge.fallbackNumber).trim() : '');
+        if (!this.lastTrackedShipment) {
+            return 'No shipment has been tracked yet in this call. Do NOT transfer yet. Politely ask the caller for their docket or shipment number first so you can track it and connect them with their assigned customer support executive.';
+        }
 
-        if (!supportNumber) {
-            return 'Customer support transfer number is unavailable for this call because the user-details API did not return a support number. Apologize briefly and let the caller know customer support connection is unavailable right now.';
+        const cseMobile = this.lastTrackedShipment.cseMobile
+            ? String(this.lastTrackedShipment.cseMobile).trim()
+            : '';
+
+        if (!cseMobile) {
+            return `No customer support mobile number (CSE_Mobile) was found for docket ${this.lastTrackedShipment.docketNo || 'this shipment'}. Do NOT transfer. Politely tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"`;
         }
 
         if (!this.onTransfer) {
             return 'Live call transfer is not supported on this channel.';
         }
 
-        this.onTransfer(supportNumber, args.reason || 'customer requested support');
-        return `Calling customer support (${supportNumber}) to bridge with the caller right after your reply. Tell the customer in one short polite sentence to stay on the line while you connect them to customer support.`;
+        this.onTransfer(cseMobile, args.reason || 'customer requested support');
+        const cseLabel = this.lastTrackedShipment.cseName || 'Customer Support';
+        return `Calling the assigned customer support executive (${cseLabel}) for docket ${this.lastTrackedShipment.docketNo || ''} right after your reply. Tell the customer in one short polite sentence to stay on the line while you connect them to customer support. Do NOT read the phone number aloud.`;
     }
 
     /**
@@ -1131,7 +1173,22 @@ class CallSession {
 
                 let result;
                 try {
-                    result = await toolsManager.executeTool(name, args, sessionImplementations);
+                    result = await toolsManager.executeTool(
+                        name,
+                        args,
+                        sessionImplementations,
+                        (toolName, rawData) => {
+                            if (toolName === 'track_shipment') {
+                                const info = extractCseInfoFromResponse(rawData);
+                                if (info) {
+                                    this.lastTrackedShipment = info;
+                                    console.log(`[AGENT:${this.callSid}] Stored CSE info from track_shipment docket=${info.docketNo || 'n/a'} cse="${info.cseName || ''}" cse_mobile=${info.cseMobile ? info.cseMobile : '(empty)'}`);
+                                } else {
+                                    this.lastTrackedShipment = null;
+                                }
+                            }
+                        }
+                    );
                 } catch (err) {
                     result = `Tool "${name}" failed: ${err.message}`;
                 }
@@ -1254,4 +1311,4 @@ async function trackShipment(docketNumber) {
     return parts.join(' ');
 }
 
-module.exports = { CallSession, SYSTEM_PROMPT, TOOLS: getActiveTools(), getActiveTools, findPincode, trackShipment };
+module.exports = { CallSession, SYSTEM_PROMPT, TOOLS: getActiveTools(), getActiveTools, findPincode, trackShipment, extractCseInfoFromResponse };

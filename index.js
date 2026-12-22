@@ -8,9 +8,9 @@ const url = require('url');
 const { VoicePipeline } = require('./voice');
 const { startLiveKitBot, mintToken } = require('./voice/livekitBot');
 const { clickToCall, hangupCall } = require('./voice/smartflo');
-const { fetchCallerDetails, testCallerLookup } = require('./voice/userDetails');
 const pendingCallContext = require('./voice/pendingCallContext');
 const pendingBridge = require('./voice/pendingBridge');
+const { startRingback } = require('./voice/ringback');
 const appConfig = require('./config/appConfig');
 const callLogger = require('./logs/callLogger');
 const auth = require('./auth/session');
@@ -122,14 +122,14 @@ async function handleUpdatePrompt(req, res) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ success: false, error: 'prompt is required' }));
             }
-            
+
             const promptDir = path.join(__dirname, 'prompt');
             if (!fs.existsSync(promptDir)) {
                 fs.mkdirSync(promptDir, { recursive: true });
             }
             const promptPath = path.join(promptDir, 'system_prompt.txt');
             fs.writeFileSync(promptPath, data.prompt, 'utf8');
-            
+
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: true }));
         } catch (err) {
@@ -233,28 +233,6 @@ function handleUpdateConfig(req, res) {
         } catch (err) {
             console.error('[CONFIG] Failed to save config:', err.message);
             res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ success: false, error: err.message }));
-        }
-    });
-}
-
-function handleTestCallerLookup(req, res) {
-    const chunks = [];
-    req.on('data', chunk => chunks.push(chunk));
-    req.on('end', async () => {
-        try {
-            const body = Buffer.concat(chunks).toString('utf8');
-            const { mobileNumber, callerLookup } = JSON.parse(body || '{}');
-            if (!mobileNumber) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ success: false, error: 'mobileNumber is required' }));
-            }
-            const result = await testCallerLookup(mobileNumber, callerLookup || null);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify(result));
-        } catch (err) {
-            console.error('[CONFIG] Caller lookup test failed:', err.message);
-            res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ success: false, error: err.message }));
         }
     });
@@ -499,10 +477,6 @@ const server = http.createServer((req, res) => {
         }
     }
 
-    if (parsedUrl.pathname === '/api/config/test-caller-lookup' && req.method === 'POST') {
-        return handleTestCallerLookup(req, res);
-    }
-
     if (parsedUrl.pathname === '/api/config/test-click-to-call' && req.method === 'POST') {
         return handleTestClickToCall(req, res);
     }
@@ -648,7 +622,8 @@ wss.on('connection', (ws, req) => {
                         bridgedTo: null,
                         isBridgeLeg: false,
                         pendingCsRefId: null,
-                        bridgeTimeoutTimer: null
+                        bridgeTimeoutTimer: null,
+                        stopRingback: null
                     };
                     activeCalls.set(currentStreamSid, callDetails);
 
@@ -668,6 +643,7 @@ wss.on('connection', (ws, req) => {
                                 clearTimeout(customerCall.bridgeTimeoutTimer);
                                 customerCall.bridgeTimeoutTimer = null;
                             }
+                            stopCallRingback(customerCall);
                             customerCall.pendingCsRefId = null;
 
                             if (customerCall.aiPipeline) {
@@ -706,15 +682,7 @@ wss.on('connection', (ws, req) => {
                         console.log(`[EVENT] Applying click-to-call context to this call's system prompt`);
                     }
 
-                    // Fetch caller profile & CS transfer number for THIS call only
-                    const callerNumber = pickCallerNumber(data.start);
-                    const callerDetails = await fetchCallerDetails(callerNumber);
-                    if (isStreamClosed) {
-                        console.log(`[EVENT] Stream ${currentStreamSid} closed before pipeline could start`);
-                        return;
-                    }
-
-                    // Initialize AI Pipeline
+                    // Initialize AI Pipeline immediately (CS transfer number comes per-call from track_shipment CSE_Mobile)
                     const pipeline = new VoicePipeline(
                         {
                             callSid: data.start.callSid,
@@ -722,7 +690,6 @@ wss.on('connection', (ws, req) => {
                             to: data.start.to,
                             streamSid: currentStreamSid,
                             extraContext,
-                            callerDetails,
                             onTransferCall: async (destination) => {
                                 const { csBridge } = appConfig.getConfig();
                                 const cleanDest = String(destination || '').replace(/[^\d]/g, '');
@@ -758,9 +725,33 @@ wss.on('connection', (ws, req) => {
                                 activeCustomer.pendingCsRefId = (c2cResult && c2cResult.ref_id) ? c2cResult.ref_id : null;
                                 console.log(`[BRIDGE] Dialed CS ${cleanDest} for stream ${currentStreamSid} (ref_id=${activeCustomer.pendingCsRefId || 'n/a'})`);
 
+                                // Play ringback tone to the customer while waiting for CS to answer
+                                if (activeCustomer.ws.readyState === WebSocket.OPEN && !activeCustomer.bridgedTo) {
+                                    stopCallRingback(activeCustomer);
+                                    console.log(`[BRIDGE] Starting ringback tone for stream ${currentStreamSid}`);
+                                    activeCustomer.stopRingback = startRingback((base64Payload) => {
+                                        if (activeCustomer.bridgedTo || activeCustomer.ws.readyState !== WebSocket.OPEN) {
+                                            stopCallRingback(activeCustomer);
+                                            return;
+                                        }
+                                        activeCustomer.ws.send(JSON.stringify({
+                                            event: 'media',
+                                            streamSid: currentStreamSid,
+                                            media: { payload: base64Payload }
+                                        }));
+                                        broadcastToDashboards({
+                                            type: 'CALL_AUDIO',
+                                            streamSid: currentStreamSid,
+                                            payload: base64Payload,
+                                            source: 'bot'
+                                        });
+                                    });
+                                }
+
                                 const waitMs = csBridge.waitTimeoutMs || 45000;
                                 activeCustomer.bridgeTimeoutTimer = setTimeout(() => {
                                     activeCustomer.bridgeTimeoutTimer = null;
+                                    stopCallRingback(activeCustomer);
                                     if (activeCustomer.bridgedTo) return;
 
                                     pendingBridge.removeByCustomerStream(currentStreamSid);
@@ -926,6 +917,13 @@ function pickCallerNumber(startInfo = {}) {
     return startInfo.from || startInfo.to || '';
 }
 
+function stopCallRingback(call) {
+    if (call && call.stopRingback) {
+        call.stopRingback();
+        call.stopRingback = null;
+    }
+}
+
 // Ends a telephony call: removes it from the active-call registry, tells
 // dashboards it's over, and persists it to the day's call-history workbook.
 // Shared by both the explicit 'stop' event and the socket 'close' handler so
@@ -941,6 +939,7 @@ function finalizeCall(streamSid) {
         clearTimeout(call.bridgeTimeoutTimer);
         call.bridgeTimeoutTimer = null;
     }
+    stopCallRingback(call);
 
     pendingBridge.removeByCustomerStream(streamSid);
 

@@ -124,7 +124,7 @@ function replacePlaceholders(template, args = {}, forUrl = false) {
  * @param {Object} args
  * @returns {Promise<string>} Human-readable string summary for LLM
  */
-async function executeApiTool(tool, args = {}) {
+async function executeApiTool(tool, args = {}, onRawResponse = null) {
     const api = tool.api || {};
     const method = (api.method || 'GET').toUpperCase();
 
@@ -180,6 +180,16 @@ async function executeApiTool(tool, args = {}) {
     if (!res.ok) {
         const errorDetail = typeof responseData === 'object' ? JSON.stringify(responseData) : String(responseData);
         return `API returned HTTP ${res.status}: ${errorDetail.slice(0, 500)}`;
+    }
+
+    // Allow caller (e.g. CallSession) to inspect raw fields such as CSE_Mobile
+    // without forcing sensitive/internal fields into the LLM's spoken output.
+    if (typeof onRawResponse === 'function') {
+        try {
+            onRawResponse(tool.name, responseData, args);
+        } catch (cbErr) {
+            console.warn(`[TOOLS_MANAGER] onRawResponse callback failed for "${tool.name}":`, cbErr.message);
+        }
     }
 
     // 5. Format response for LLM
@@ -297,12 +307,12 @@ function formatToolResponse(tool, data) {
  * @param {Object} [builtInImplementations]
  * @returns {Promise<string>}
  */
-async function executeTool(name, args = {}, builtInImplementations = {}) {
+async function executeTool(name, args = {}, builtInImplementations = {}, onRawResponse = null) {
     const tools = loadTools();
     const tool = tools.find(t => t.name === name && t.enabled !== false);
 
     if (tool) {
-        return await executeApiTool(tool, args);
+        return await executeApiTool(tool, args, onRawResponse);
     }
 
     if (builtInImplementations[name]) {

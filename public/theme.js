@@ -1,7 +1,7 @@
 // public/theme.js
 // Applies saved Dark/Light theme before first paint and wires the #themeToggleBtn.
 (function () {
-    const STORAGE_KEY = 'cwl-admin-theme';
+    const STORAGE_KEY = 'voice-ai-admin-theme';
 
     function getSavedTheme() {
         try {

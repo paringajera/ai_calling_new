@@ -1002,7 +1002,7 @@ function broadcastToDashboards(messageObj) {
     }
 }
 
-const PORT = process.env.PORT || 8080;
+const PORT = process.env.PORT || 1010;
 server.listen(PORT, () => {
     console.log(`\n======================================================`);
     console.log(`🚀 WSS / HTTP Server is running on port ${PORT}`);

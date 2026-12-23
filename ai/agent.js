@@ -1023,7 +1023,7 @@ function getSystemPrompt(extraContext) {
             '- To connect the caller to Customer Support (CS) / customer care, a shipment MUST be tracked first using `track_shipment` during this call.',
             '- If the caller asks to talk to CS / customer support BEFORE tracking any shipment, politely ask for their docket or shipment number first.',
             csBridge.triggerHint ? `- ${csBridge.triggerHint}` : '- After tracking a shipment, when the caller asks to speak with CS / customer support, call `transfer_to_support` immediately (never ask the caller for the support number and never speak the CSE phone number aloud).',
-            '- If `transfer_to_support` reports that no CSE mobile number is available, politely tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"'
+            '- If `transfer_to_support` reports that no CS mobile number is available, politely tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"'
         ];
         sections.push(lines.join('\n'));
     }
@@ -1121,8 +1121,11 @@ class CallSession {
         const cseMobile = this.lastTrackedShipment.cseMobile
             ? String(this.lastTrackedShipment.cseMobile).trim()
             : '';
+        const defaultNumberDigits = String(csBridge.defaultNumber || '').replace(/\D/g, '');
+        const fallbackNumber = defaultNumberDigits.length >= 7 ? defaultNumberDigits : '';
+        const targetNumber = cseMobile || fallbackNumber;
 
-        if (!cseMobile) {
+        if (!targetNumber) {
             return `No customer support mobile number (CSE_Mobile) was found for docket ${this.lastTrackedShipment.docketNo || 'this shipment'}. Do NOT transfer. Politely tell the caller: "हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"`;
         }
 
@@ -1130,9 +1133,16 @@ class CallSession {
             return 'Live call transfer is not supported on this channel.';
         }
 
-        this.onTransfer(cseMobile, args.reason || 'customer requested support');
-        const cseLabel = this.lastTrackedShipment.cseName || 'Customer Support';
-        return `Calling the assigned customer support executive (${cseLabel}) for docket ${this.lastTrackedShipment.docketNo || ''} right after your reply. Tell the customer in one short polite sentence to stay on the line while you connect them to customer support. Do NOT read the phone number aloud.`;
+        const usedFallback = !cseMobile && Boolean(fallbackNumber);
+        if (usedFallback) {
+            console.log(`[AGENT:${this.callSid}] CSE_Mobile empty for docket=${this.lastTrackedShipment.docketNo || 'n/a'} — dialing default CS number ${targetNumber}`);
+        }
+
+        this.onTransfer(targetNumber, args.reason || 'customer requested support');
+        const cseLabel = usedFallback
+            ? 'Customer Support'
+            : (this.lastTrackedShipment.cseName || 'Customer Support');
+        return `Calling ${usedFallback ? 'the default customer support team' : `the assigned customer support executive (${cseLabel})`} for docket ${this.lastTrackedShipment.docketNo || ''} right after your reply. Tell the customer in one short polite sentence to stay on the line while you connect them to customer support. Do NOT read the phone number aloud.`;
     }
 
     /**

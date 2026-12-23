@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // CS Bridge inputs
     const cbEnabled = document.getElementById('cbEnabled');
+    const cbDefaultNumber = document.getElementById('cbDefaultNumber');
     const cbRingTimeoutSec = document.getElementById('cbRingTimeoutSec');
     const cbCallTimeoutSec = document.getElementById('cbCallTimeoutSec');
     const cbWaitTimeoutMs = document.getElementById('cbWaitTimeoutMs');
@@ -163,6 +164,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function applyConfigToForm(cfg) {
         const cb = cfg.csBridge || {};
         cbEnabled.checked = cb.enabled !== false;
+        cbDefaultNumber.value = cb.defaultNumber || '';
         cbRingTimeoutSec.value = cb.ringTimeoutSec || 35;
         cbCallTimeoutSec.value = cb.callTimeoutSec || 300;
         cbWaitTimeoutMs.value = cb.waitTimeoutMs || 45000;
@@ -213,6 +215,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return {
             csBridge: {
                 enabled: cbEnabled.checked,
+                defaultNumber: cbDefaultNumber.value.replace(/[^\d]/g, ''),
                 ringTimeoutSec: Number(cbRingTimeoutSec.value) || 35,
                 callTimeoutSec: Number(cbCallTimeoutSec.value) || 300,
                 waitTimeoutMs: Number(cbWaitTimeoutMs.value) || 45000,

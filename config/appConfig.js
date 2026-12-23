@@ -42,6 +42,7 @@ function getDefaults() {
     return {
         csBridge: {
             enabled: true,
+            defaultNumber: '',
             ringTimeoutSec: 35,
             callTimeoutSec: 300,
             waitTimeoutMs: 45000,
@@ -179,6 +180,7 @@ function saveConfig(incoming = {}) {
     if (incoming.csBridge && typeof incoming.csBridge === 'object') {
         const cb = incoming.csBridge;
         if (cb.enabled !== undefined) next.csBridge.enabled = Boolean(cb.enabled);
+        if (cb.defaultNumber !== undefined) next.csBridge.defaultNumber = String(cb.defaultNumber).replace(/[^\d]/g, '');
         if (cb.ringTimeoutSec !== undefined) next.csBridge.ringTimeoutSec = clampNumber(cb.ringTimeoutSec, 35, 10, 120);
         if (cb.callTimeoutSec !== undefined) next.csBridge.callTimeoutSec = clampNumber(cb.callTimeoutSec, 300, 30, 3600);
         if (cb.waitTimeoutMs !== undefined) next.csBridge.waitTimeoutMs = clampNumber(cb.waitTimeoutMs, 45000, 10000, 120000);

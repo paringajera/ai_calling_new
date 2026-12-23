@@ -119,7 +119,7 @@
                             <span class="badge" id="bridgeStatusBadge">Loading...</span>
                         </div>
                         <p class="mic-hint">
-                            Caller must first track a shipment via <code>track_shipment</code>. When they ask for CS, the AI dials <code>CSE_Mobile</code> from that shipment response and merges both calls. If <code>CSE_Mobile</code> is empty/null, the AI tells them customer support will contact them soon.
+                            Caller must first track a shipment via <code>track_shipment</code>. When they ask for CS, the AI dials <code>CSE_Mobile</code> from that shipment response and merges both calls. If <code>CSE_Mobile</code> is blank/<code>""</code>/<code>null</code>, it dials the Default CS Number below (or tells them customer support will contact them soon if left empty).
                         </p>
 
                         <div class="toggle-row">
@@ -131,6 +131,13 @@
                                 <input type="checkbox" id="cbEnabled">
                                 <span class="switch-slider"></span>
                             </label>
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="cbDefaultNumber">Default CS Number (Fallback when <code>CSE_Mobile</code> is blank / <code>""</code> / <code>null</code>)</label>
+                            <input type="tel" id="cbDefaultNumber" class="form-input" inputmode="numeric"
+                                placeholder="e.g. 9876543210 (leave blank to disable)">
+                            <span class="mic-hint">Used automatically only when the shipment API returns no valid <code>CSE_Mobile</code>. Leave empty to inform the caller that customer support will contact them soon.</span>
                         </div>
 
                         <div class="form-grid-3">

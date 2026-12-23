@@ -305,7 +305,7 @@
                     <ul style="margin-left: 1.25rem; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.65;">
                         <li>If no shipment has been tracked yet → AI asks for the docket/shipment number first.</li>
                         <li>If <code>CSE_Mobile</code> is present → AI dials that number via Smartflo and bridges Customer ↔ CS audio (AI stops).</li>
-                        <li>If <code>CSE_Mobile</code> is empty (<code>""</code>) or <code>null</code> → AI says: <em>"हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"</em></li>
+                        <li>If <code>CSE_Mobile</code> is empty (<code>""</code>), blank, or <code>null</code> → dials the <strong>Default CS Number</strong> set in <em>Configuration → CS Bridge</em>; if that is also blank, AI says: <em>"हमारे कस्टमर सपोर्ट जल्द ही आपसे संपर्क करेंगे।"</em></li>
                     </ul>
                     <div class="config-grid">
                         <div class="form-group">

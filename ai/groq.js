@@ -6,6 +6,7 @@
 
 const https = require('https');
 const FormData = require('form-data');
+const { runWithKeyPool, createHttpError } = require('./apiKeyPool');
 
 const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 10 });
 const GROQ_STT_MODEL_DEFAULT = 'whisper-large-v3';
@@ -28,43 +29,48 @@ const GROQ_LLM_MODEL = 'openai/gpt-oss-120b';
  * @returns {Promise<string>}   - Transcribed text
  */
 function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = 'hi') {
-    const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) throw new Error('GROQ_API_KEY is not set in .env');
-
     const sttModel = (process.env.GROQ_STT_MODEL || GROQ_STT_MODEL_DEFAULT).trim();
-    const form = new FormData();
-    form.append('file', audioBuffer, { filename: 'audio.wav', contentType: mimeType });
-    form.append('model', sttModel);
-    form.append('language', language);
-    form.append('temperature', '0');
-    form.append('response_format', 'json');
 
-    return new Promise((resolve, reject) => {
-        const req = https.request({
-            hostname: 'api.groq.com',
-            path: '/openai/v1/audio/transcriptions',
-            method: 'POST',
-            agent: httpsAgent,
-            headers: { ...form.getHeaders(), 'Authorization': `Bearer ${apiKey}` }
-        }, (res) => {
-            const chunks = [];
-            res.on('data', chunk => chunks.push(chunk));
-            res.on('end', () => {
-                const body = Buffer.concat(chunks).toString('utf8');
-                try {
-                    if (res.statusCode !== 200) {
-                        return reject(new Error(`Groq STT API error ${res.statusCode}: ${body}`));
+    return runWithKeyPool('GROQ_API_KEY', 'Groq STT', (apiKey) => {
+        // Fresh FormData per attempt because a piped stream cannot be reused on retry
+        const form = new FormData();
+        form.append('file', audioBuffer, { filename: 'audio.wav', contentType: mimeType });
+        form.append('model', sttModel);
+        form.append('language', language);
+        form.append('temperature', '0');
+        form.append('response_format', 'json');
+
+        return new Promise((resolve, reject) => {
+            const req = https.request({
+                hostname: 'api.groq.com',
+                path: '/openai/v1/audio/transcriptions',
+                method: 'POST',
+                agent: httpsAgent,
+                headers: { ...form.getHeaders(), 'Authorization': `Bearer ${apiKey}` }
+            }, (res) => {
+                const chunks = [];
+                res.on('data', chunk => chunks.push(chunk));
+                res.on('end', () => {
+                    const body = Buffer.concat(chunks).toString('utf8');
+                    try {
+                        if (res.statusCode !== 200) {
+                            return reject(createHttpError(
+                                `Groq STT API error ${res.statusCode}: ${body}`,
+                                res.statusCode,
+                                res.headers['retry-after']
+                            ));
+                        }
+                        const data = JSON.parse(body);
+                        resolve((data.text || '').trim());
+                    } catch (e) {
+                        reject(new Error('Failed to parse Groq STT response: ' + e.message));
                     }
-                    const data = JSON.parse(body);
-                    resolve((data.text || '').trim());
-                } catch (e) {
-                    reject(new Error('Failed to parse Groq STT response: ' + e.message));
-                }
+                });
             });
-        });
 
-        req.on('error', reject);
-        form.pipe(req);
+            req.on('error', reject);
+            form.pipe(req);
+        });
     });
 }
 
@@ -109,9 +115,6 @@ function extractLeakedToolCalls(text) {
  * @returns {Promise<Object>} - Response message { role, content, tool_calls? }
  */
 function chatCompletion(messages, tools = [], modelName = process.env.GROQ_LLM_MODEL || GROQ_LLM_MODEL) {
-    const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) throw new Error('GROQ_API_KEY is not set in .env');
-
     const bodyObj = {
         model: modelName,
         messages,
@@ -123,63 +126,69 @@ function chatCompletion(messages, tools = [], modelName = process.env.GROQ_LLM_M
     }
     const payload = JSON.stringify(bodyObj);
 
-    return new Promise((resolve, reject) => {
-        const req = https.request({
-            hostname: 'api.groq.com',
-            path: '/openai/v1/chat/completions',
-            method: 'POST',
-            agent: httpsAgent,
-            headers: {
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(payload),
-                'Authorization': `Bearer ${apiKey}`
-            }
-        }, (res) => {
-            const chunks = [];
-            res.on('data', chunk => chunks.push(chunk));
-            res.on('end', () => {
-                const body = Buffer.concat(chunks).toString('utf8');
-                try {
-                    if (res.statusCode !== 200) {
-                        // Self-heal Groq's own "tool_use_failed" validation error: the
-                        // model's malformed attempt is preserved in failed_generation —
-                        // recover it into a proper tool call instead of erroring the turn
-                        // out into dead silence.
-                        try {
-                            const errData = JSON.parse(body);
-                            const failedGen = errData.error && errData.error.failed_generation;
-                            const calls = failedGen ? extractLeakedToolCalls(failedGen) : null;
+    return runWithKeyPool('GROQ_API_KEY', 'Groq LLM', (apiKey) => {
+        return new Promise((resolve, reject) => {
+            const req = https.request({
+                hostname: 'api.groq.com',
+                path: '/openai/v1/chat/completions',
+                method: 'POST',
+                agent: httpsAgent,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(payload),
+                    'Authorization': `Bearer ${apiKey}`
+                }
+            }, (res) => {
+                const chunks = [];
+                res.on('data', chunk => chunks.push(chunk));
+                res.on('end', () => {
+                    const body = Buffer.concat(chunks).toString('utf8');
+                    try {
+                        if (res.statusCode !== 200) {
+                            // Self-heal Groq's own "tool_use_failed" validation error: the
+                            // model's malformed attempt is preserved in failed_generation —
+                            // recover it into a proper tool call instead of erroring the turn
+                            // out into dead silence.
+                            try {
+                                const errData = JSON.parse(body);
+                                const failedGen = errData.error && errData.error.failed_generation;
+                                const calls = failedGen ? extractLeakedToolCalls(failedGen) : null;
+                                if (calls) {
+                                    return resolve({ role: 'assistant', content: null, tool_calls: calls });
+                                }
+                            } catch (e) {
+                                // fall through to generic error below
+                            }
+                            return reject(createHttpError(
+                                `Groq LLM API error ${res.statusCode}: ${body}`,
+                                res.statusCode,
+                                res.headers['retry-after']
+                            ));
+                        }
+
+                        const data = JSON.parse(body);
+                        const message = data.choices[0].message;
+
+                        // Self-heal a leaked tool-call tag inside a normal 200 response's
+                        // content, so it never gets spoken aloud verbatim.
+                        if (!message.tool_calls && message.content) {
+                            const calls = extractLeakedToolCalls(message.content);
                             if (calls) {
                                 return resolve({ role: 'assistant', content: null, tool_calls: calls });
                             }
-                        } catch (e) {
-                            // fall through to generic error below
                         }
-                        return reject(new Error(`Groq LLM API error ${res.statusCode}: ${body}`));
+
+                        resolve(message);
+                    } catch (e) {
+                        reject(new Error('Failed to parse Groq LLM response: ' + e.message));
                     }
-
-                    const data = JSON.parse(body);
-                    const message = data.choices[0].message;
-
-                    // Self-heal a leaked tool-call tag inside a normal 200 response's
-                    // content, so it never gets spoken aloud verbatim.
-                    if (!message.tool_calls && message.content) {
-                        const calls = extractLeakedToolCalls(message.content);
-                        if (calls) {
-                            return resolve({ role: 'assistant', content: null, tool_calls: calls });
-                        }
-                    }
-
-                    resolve(message);
-                } catch (e) {
-                    reject(new Error('Failed to parse Groq LLM response: ' + e.message));
-                }
+                });
             });
-        });
 
-        req.on('error', reject);
-        req.write(payload);
-        req.end();
+            req.on('error', reject);
+            req.write(payload);
+            req.end();
+        });
     });
 }
 

@@ -7,6 +7,7 @@
 
 const groq = require('./groq');
 const sarvam = require('./sttSarvam');
+const { hasAnyKey } = require('./apiKeyPool');
 
 const PROVIDERS = { groq, sarvam };
 
@@ -27,7 +28,7 @@ async function transcribeAudio(audioBuffer, mimeType = 'audio/wav', language = '
     try {
         return await provider.transcribeAudio(audioBuffer, mimeType, language);
     } catch (err) {
-        if (providerName === 'sarvam' && process.env.GROQ_API_KEY) {
+        if (providerName === 'sarvam' && hasAnyKey('GROQ_API_KEY')) {
             console.warn(`[STT] Sarvam failed (${err.message}); falling back to Groq Whisper`);
             return await groq.transcribeAudio(audioBuffer, mimeType, language);
         }

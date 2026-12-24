@@ -17,6 +17,7 @@
 
 const https = require('https');
 const { stripMarkdown } = require('./textUtils');
+const { runWithKeyPool, createHttpError } = require('./apiKeyPool');
 
 const httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 10 });
 const CARTESIA_API_VERSION = '2026-03-01';
@@ -33,9 +34,6 @@ const DEFAULT_LANGUAGE = 'hi';
  * @returns {Promise<Buffer>} raw MULAW audio buffer (8kHz)
  */
 function synthesizeSpeech(text, forceLang = null, onChunk = null) {
-    const apiKey = process.env.CARTESIA_API_KEY;
-    if (!apiKey) throw new Error('CARTESIA_API_KEY is not set in .env');
-
     const voiceId = process.env.CARTESIA_VOICE_ID;
     if (!voiceId) throw new Error('CARTESIA_VOICE_ID is not set in .env');
 
@@ -55,40 +53,46 @@ function synthesizeSpeech(text, forceLang = null, onChunk = null) {
         }
     });
 
-    return new Promise((resolve, reject) => {
-        const req = https.request({
-            hostname: 'api.cartesia.ai',
-            path: '/tts/bytes',
-            method: 'POST',
-            agent: httpsAgent,
-            headers: {
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(payload),
-                'Authorization': `Bearer ${apiKey}`,
-                'Cartesia-Version': CARTESIA_API_VERSION
-            }
-        }, (res) => {
-            const chunks = [];
-            const isOk = res.statusCode === 200;
-            res.on('data', chunk => {
-                chunks.push(chunk);
-                if (isOk && typeof onChunk === 'function' && chunk.length > 0) {
-                    onChunk(chunk);
+    return runWithKeyPool('CARTESIA_API_KEY', 'Cartesia TTS', (apiKey) => {
+        return new Promise((resolve, reject) => {
+            const req = https.request({
+                hostname: 'api.cartesia.ai',
+                path: '/tts/bytes',
+                method: 'POST',
+                agent: httpsAgent,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(payload),
+                    'Authorization': `Bearer ${apiKey}`,
+                    'Cartesia-Version': CARTESIA_API_VERSION
                 }
+            }, (res) => {
+                const chunks = [];
+                const isOk = res.statusCode === 200;
+                res.on('data', chunk => {
+                    chunks.push(chunk);
+                    if (isOk && typeof onChunk === 'function' && chunk.length > 0) {
+                        onChunk(chunk);
+                    }
+                });
+                res.on('end', () => {
+                    const body = Buffer.concat(chunks);
+                    if (!isOk) {
+                        return reject(createHttpError(
+                            `Cartesia TTS API error ${res.statusCode}: ${body.toString('utf8').slice(0, 500)}`,
+                            res.statusCode,
+                            res.headers['retry-after']
+                        ));
+                    }
+                    // container: 'raw' + pcm_mulaw returns audio bytes directly — nothing to strip.
+                    resolve(body);
+                });
             });
-            res.on('end', () => {
-                const body = Buffer.concat(chunks);
-                if (!isOk) {
-                    return reject(new Error(`Cartesia TTS API error ${res.statusCode}: ${body.toString('utf8').slice(0, 500)}`));
-                }
-                // container: 'raw' + pcm_mulaw returns audio bytes directly — nothing to strip.
-                resolve(body);
-            });
-        });
 
-        req.on('error', reject);
-        req.write(payload);
-        req.end();
+            req.on('error', reject);
+            req.write(payload);
+            req.end();
+        });
     });
 }
 
